@@ -25,6 +25,29 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcodebuild -project LXTsoftScanner.xcodeproj -scheme LXTsoftScanner -showBuildSettings | grep -E 'IPHONEOS_DEPLOYMENT_TARGET|SWIFT_VERSION|PRODUCT_BUNDLE_IDENTIFIER'
 
+      - name: Run image-processing regression tests
+        run: |
+          rm -rf "$RUNNER_TEMP/TestResults.xcresult"
+          set -o pipefail
+          xcodebuild test \
+            -project LXTsoftScanner.xcodeproj \
+            -scheme LXTsoftScanner \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -derivedDataPath "$RUNNER_TEMP/TestDerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
+            | tee "$RUNNER_TEMP/test.log"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LXTsoftScanner-test-results
+          path: |
+            ${{ runner.temp }}/TestResults.xcresult
+            ${{ runner.temp }}/test.log
+          if-no-files-found: warn
+
       - name: Build unsigned app
         run: |
           xcodebuild \

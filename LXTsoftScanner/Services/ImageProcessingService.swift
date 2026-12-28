@@ -196,9 +196,12 @@ enum ImageProcessingService {
             .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
             .cropped(to: extent)
 
-        // Divide by the estimated illumination field to flatten shadows while preserving strokes.
-        var output = input.applyingFilter("CIDivideBlendMode", parameters: [
-            kCIInputBackgroundImageKey: illumination
+        // Normalize page brightness against the estimated illumination field.
+        // CIDivideBlendMode treats the background image as the numerator, so the
+        // original scan must be the background and the blurred field the source.
+        // Reversing them clips dark strokes to white and produces a blank page.
+        var output = illumination.applyingFilter("CIDivideBlendMode", parameters: [
+            kCIInputBackgroundImageKey: input
         ])
         output = clamped(output)
 
@@ -325,3 +328,4 @@ enum ImageProcessingService {
         }
     }
 }
+

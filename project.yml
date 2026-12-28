@@ -43,3 +43,20 @@ targets:
         TARGETED_DEVICE_FAMILY: 1
     scheme:
       gatherCoverageData: false
+      testTargets:
+        - LXTsoftScannerTests
+  LXTsoftScannerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: LXTsoftScannerTests
+    dependencies:
+      - target: LXTsoftScanner
+    settings:
+      base:
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.lxtsoft.scanner.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LXTsoftScanner.app/LXTsoftScanner"
+        TARGETED_DEVICE_FAMILY: 1

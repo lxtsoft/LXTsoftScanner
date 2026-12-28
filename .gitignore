@@ -15,3 +15,7 @@ Payload/
 
 # Local exports
 Exports/
+
+# Local device QA
+.tools/
+artifacts/
