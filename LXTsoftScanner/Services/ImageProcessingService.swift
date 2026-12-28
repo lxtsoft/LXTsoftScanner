@@ -244,6 +244,7 @@ enum ImageProcessingService {
 
     private static func smartHDBase(_ input: CIImage) -> CIImage {
         var output = normalizeDocument(input)
+        output = output.applyingFilter("CIToneCurve", parameters: smartHDToneCurveParameters)
         output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.10])
         output = output.applyingFilter("CINoiseReduction", parameters: [
             "inputNoiseLevel": 0.014,
@@ -263,6 +264,18 @@ enum ImageProcessingService {
             kCIInputRadiusKey: 2.35,
             kCIInputIntensityKey: 0.18
         ])
+    }
+
+    private static var smartHDToneCurveParameters: [String: Any] {
+        // Deepen ink and pencil strokes without pushing the paper background to
+        // pure white. The steep middle section recovers faint gray fine print.
+        [
+            "inputPoint0": CIVector(x: 0.00, y: 0.00),
+            "inputPoint1": CIVector(x: 0.30, y: 0.18),
+            "inputPoint2": CIVector(x: 0.55, y: 0.44),
+            "inputPoint3": CIVector(x: 0.88, y: 0.90),
+            "inputPoint4": CIVector(x: 1.00, y: 1.00)
+        ]
     }
 
     private static var toneCurveParameters: [String: Any] {

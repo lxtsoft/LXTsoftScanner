@@ -31,7 +31,20 @@ enum AutoCropService {
     }
 
     static func recommendedRotation(for image: UIImage) -> Int {
-        guard let cgImage = image.cgImage else { return 0 }
+        let maxAnalysisDimension: CGFloat = 1600
+        let longest = max(image.size.width, image.size.height)
+        let analysisScale = longest > maxAnalysisDimension ? maxAnalysisDimension / longest : 1
+        let analysisSize = CGSize(
+            width: max(1, image.size.width * analysisScale),
+            height: max(1, image.size.height * analysisScale)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let analysisImage = UIGraphicsImageRenderer(size: analysisSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: analysisSize))
+        }
+        guard let cgImage = analysisImage.cgImage else { return 0 }
         let candidates: [(turns: Int, orientation: CGImagePropertyOrientation)] = [
             (0, .up),
             (1, .right),
@@ -41,10 +54,13 @@ enum AutoCropService {
 
         let scores = candidates.map { candidate -> OrientationScore in
             let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
+            // Orientation detection runs on every newly captured page, so use
+            // the fast recognizer plus line-shape evidence instead of four slow
+            // accurate OCR passes.
+            request.recognitionLevel = .fast
+            request.usesLanguageCorrection = false
             request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.minimumTextHeight = 0.008
+            request.minimumTextHeight = 0.004
 
             let handler = VNImageRequestHandler(
                 cgImage: cgImage,
@@ -61,9 +77,15 @@ enum AutoCropService {
                 let meaningfulCharacters = characters.unicodeScalars.reduce(0) { count, scalar in
                     CharacterSet.alphanumerics.contains(scalar) ? count + 1 : count
                 }
+                let horizontalShapeScore = observations.reduce(0.0) { total, observation in
+                    let box = observation.boundingBox
+                    let ratio = Double(box.width / max(box.height, 0.001))
+                    return total + Double(observation.confidence) * min(max(ratio, 0.0), 3.0)
+                }
                 let score = confidence
                     + Double(min(observations.count, 40)) * 0.20
                     + Double(min(meaningfulCharacters, 600)) * 0.008
+                    + horizontalShapeScore * 0.45
                 return OrientationScore(turns: candidate.turns, observations: observations.count, score: score)
             } catch {
                 return OrientationScore(turns: candidate.turns, observations: 0, score: 0)
@@ -71,11 +93,16 @@ enum AutoCropService {
         }
 
         let baseline = scores.first { $0.turns == 0 }?.score ?? 0
+        #if DEBUG
+        print("ROTATION_SCORES " + scores.map {
+            "turns=\($0.turns) observations=\($0.observations) score=\($0.score)"
+        }.joined(separator: " | "))
+        #endif
         guard let best = scores.max(by: { $0.score < $1.score }),
               best.turns != 0,
-              best.observations >= 3,
-              best.score > baseline + 1.20,
-              best.score > max(1.60, baseline * 1.20) else {
+              best.observations >= 1,
+              best.score > baseline + 1.10,
+              best.score > max(1.50, baseline * 1.18) else {
             return 0
         }
         return best.turns
