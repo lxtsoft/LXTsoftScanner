@@ -13,6 +13,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
       - name: Tool versions
         run: |
           xcodebuild -version
@@ -44,4 +50,11 @@ jobs:
         with:
           name: LXTsoftScanner-unsigned-ipa
           path: LXTsoftScanner-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload generated Xcode project
+        uses: actions/upload-artifact@v4
+        with:
+          name: LXTsoftScanner-generated-xcodeproj
+          path: LXTsoftScanner.xcodeproj
           if-no-files-found: error
