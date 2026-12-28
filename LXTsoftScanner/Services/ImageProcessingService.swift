@@ -58,6 +58,32 @@ enum ImageProcessingService {
         }
         """)
 
+    // Warm colour scans must keep the physical paper tint. This kernel removes
+    // illumination falloff only; it deliberately does not clip bright paper to
+    // white or neutralize per-channel paper colour. Targets are taken from the
+    // reference App's warm-colour exports (cream paper, dark pencil, colour ink).
+    private static let warmNormalizeKernel = CIColorKernel(source: """
+        kernel vec4 lxtNormalizeWarmDocument(__sample sourcePixel, __sample paperPixel) {
+            vec3 source = clamp(sourcePixel.rgb, 0.0, 1.0);
+            vec3 paper = max(paperPixel.rgb, vec3(0.14, 0.14, 0.14));
+
+            // Local division equalizes light falloff. A restrained shoulder then
+            // keeps the restored paper below clipping while preserving darker
+            // handwriting, pencil and fine print.
+            vec3 ratio = clamp(source / paper, vec3(0.0), vec3(1.08));
+            vec3 color = pow(ratio, vec3(0.96)) * vec3(0.918, 0.906, 0.862);
+            vec3 shoulder = vec3(0.90) + (color - vec3(0.90)) * 0.55;
+            color = mix(color, shoulder, step(vec3(0.90), color));
+
+            // Recover a little colour separation without inventing a yellow cast
+            // in neutral black strokes.
+            float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+            color = vec3(luminance) + (color - vec3(luminance)) * 1.04;
+
+            return vec4(clamp(color, vec3(0.0), vec3(1.0)), sourcePixel.a);
+        }
+        """)
+
     static func normalized(_ image: UIImage) -> UIImage {
         let targetSize = image.size
         guard targetSize.width > 0, targetSize.height > 0 else { return image }
@@ -253,15 +279,28 @@ enum ImageProcessingService {
     }
 
     private static func smartHDBase(_ input: CIImage, profile: SmartHDProfile) -> CIImage {
-        _ = profile
-        var output = normalizeDocument(input)
-        output = output.applyingFilter("CIToneCurve", parameters: smartHDToneCurveParameters)
-        output = output.applyingFilter("CIColorControls", parameters: [
-            kCIInputSaturationKey: 1.10,
-            kCIInputContrastKey: 1.06,
-            kCIInputBrightnessKey: 0.0
-        ])
-        output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.12])
+        var output: CIImage
+        switch profile {
+        case .warmColor:
+            output = normalizeWarmDocument(input)
+            // Warm exports keep their paper base and therefore use only a small
+            // contrast lift. The white-background tone curve would clip cream
+            // paper to 255 and destroy the reference look.
+            output = output.applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 1.01,
+                kCIInputContrastKey: 1.025,
+                kCIInputBrightnessKey: 0.0
+            ])
+        case .whiteBackground:
+            output = normalizeDocument(input)
+            output = output.applyingFilter("CIToneCurve", parameters: smartHDToneCurveParameters)
+            output = output.applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 1.10,
+                kCIInputContrastKey: 1.06,
+                kCIInputBrightnessKey: 0.0
+            ])
+            output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.12])
+        }
         output = output.applyingFilter("CINoiseReduction", parameters: [
             "inputNoiseLevel": 0.008,
             "inputSharpness": 0.10
@@ -319,6 +358,19 @@ enum ImageProcessingService {
         let extent = translatedToOrigin(input).extent
         let illumination = makeIlluminationMap(input)
         guard let normalized = normalizeKernel.apply(
+            extent: extent,
+            arguments: [input, illumination]
+        ) else {
+            return documentEnhancerFallback(input)
+        }
+        return normalized.cropped(to: extent)
+    }
+
+    private static func normalizeWarmDocument(_ input: CIImage) -> CIImage {
+        guard let warmNormalizeKernel else { return documentEnhancerFallback(input) }
+        let extent = translatedToOrigin(input).extent
+        let illumination = makeIlluminationMap(input)
+        guard let normalized = warmNormalizeKernel.apply(
             extent: extent,
             arguments: [input, illumination]
         ) else {
