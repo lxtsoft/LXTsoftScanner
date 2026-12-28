@@ -104,7 +104,7 @@ struct IDCardToolView: View {
                 Spacer()
                 Text(image == nil ? "未添加" : "已添加")
                     .font(.caption)
-                    .foregroundStyle(image == nil ? .secondary : .green)
+                    .foregroundStyle(image == nil ? Color.gray : Color.green)
             }
             if let image {
                 Image(uiImage: image)

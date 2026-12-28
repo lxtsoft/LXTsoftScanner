@@ -70,7 +70,11 @@ final class DocumentStore: ObservableObject {
 
         do {
             let pages = try images.map { image in
-                try saveNewPage(image, directory: directory, filter: mode.recommendedFilter)
+                try saveNewPage(
+                    image: image,
+                    directory: directory,
+                    filter: mode.recommendedFilter
+                )
             }
             let now = Date()
             let document = ScanDocument(
@@ -100,7 +104,13 @@ final class DocumentStore: ObservableObject {
         let directory = documentDirectory(id: documentID)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let targetFilter = filter ?? documents[index].scanMode.recommendedFilter
-        let newPages = try images.map { try saveNewPage(image, directory: directory, filter: targetFilter) }
+        let newPages = try images.map { image in
+            try saveNewPage(
+                image: image,
+                directory: directory,
+                filter: targetFilter
+            )
+        }
         documents[index].pages.append(contentsOf: newPages)
         documents[index].updatedAt = Date()
         try save()
