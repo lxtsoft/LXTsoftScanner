@@ -53,8 +53,8 @@ targets:
       - path: LXTsoftScannerTests
         excludes:
           - GoldenSmartHD
-    resources:
       - path: LXTsoftScannerTests/GoldenSmartHD
+        buildPhase: resources
     dependencies:
       - target: LXTsoftScanner
     settings:
