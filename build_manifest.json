@@ -1,0 +1,10 @@
+{
+  "swift_file_count": 32,
+  "resource_files": [
+    "Assets.xcassets",
+    "PrivacyInfo.xcprivacy"
+  ],
+  "target": "LXTsoftScanner",
+  "bundle_id": "com.lxtsoft.scanner",
+  "deployment_target": "16.0"
+}

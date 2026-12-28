@@ -1,0 +1,17 @@
+# Xcode
+DerivedData/
+build/
+*.xcuserstate
+*.xcuserdatad/
+*.xcscmblueprint
+
+# Build products
+*.ipa
+*.dSYM
+Payload/
+
+# macOS
+.DS_Store
+
+# Local exports
+Exports/

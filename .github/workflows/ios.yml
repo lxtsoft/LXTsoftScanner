@@ -1,0 +1,47 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tool versions
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -project LXTsoftScanner.xcodeproj -scheme LXTsoftScanner -showBuildSettings | grep -E 'IPHONEOS_DEPLOYMENT_TARGET|SWIFT_VERSION|PRODUCT_BUNDLE_IDENTIFIER'
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild \
+            -project LXTsoftScanner.xcodeproj \
+            -scheme LXTsoftScanner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          chmod +x scripts/make_unsigned_ipa.sh
+          scripts/make_unsigned_ipa.sh \
+            "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/LXTsoftScanner.app" \
+            "LXTsoftScanner-unsigned.ipa"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LXTsoftScanner-unsigned-ipa
+          path: LXTsoftScanner-unsigned.ipa
+          if-no-files-found: error
