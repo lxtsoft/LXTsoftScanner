@@ -27,6 +27,89 @@ final class SmartHDTests: XCTestCase {
         add(attachment)
     }
 
+    func testSmartHDDoesNotBlankHighResolutionJPEG() throws {
+        let source = makeHighResolutionJPEGPage()
+        let output = ImageProcessingService.render(
+            filter: .smartHD,
+            original: source,
+            maxDimension: 2400
+        )
+
+        let metrics = try ImageMetrics(image: output)
+        print("SmartHD high-res JPEG metrics: mean=\(metrics.mean) stddev=\(metrics.standardDeviation) dark=\(metrics.darkRatio)")
+
+        XCTAssertGreaterThanOrEqual(output.size.width, 1)
+        XCTAssertGreaterThanOrEqual(output.size.height, 1)
+        XCTAssertLessThan(metrics.mean, 253.5, "Real-size camera JPEGs must not become a blank page")
+        XCTAssertGreaterThan(metrics.standardDeviation, 20, "Text must remain visible on high-resolution input")
+        XCTAssertGreaterThan(metrics.darkRatio, 0.001, "Dark text pixels must survive enhancement")
+    }
+
+    private func makeHighResolutionJPEGPage() -> UIImage {
+        let size = CGSize(width: 3024, height: 4032)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            UIColor(red: 0.97, green: 0.96, blue: 0.93, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+
+            let shadowGradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [
+                    UIColor(white: 0.80, alpha: 1).cgColor,
+                    UIColor(white: 1.00, alpha: 1).cgColor
+                ] as CFArray,
+                locations: [0, 0.48]
+            )!
+            context.drawLinearGradient(
+                shadowGradient,
+                start: CGPoint(x: 0, y: 0),
+                end: CGPoint(x: size.width, y: size.height),
+                options: []
+            )
+
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 22
+            let bodyAttributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 62, weight: .regular),
+                .foregroundColor: UIColor(white: 0.05, alpha: 1),
+                .paragraphStyle: paragraph
+            ]
+            let body = String(
+                repeating: "LXTsoft 全能扫描 Smart HD\n简体中文 English OCR 2026\n",
+                count: 30
+            )
+            (body as NSString).draw(
+                in: CGRect(x: 180, y: 180, width: 2680, height: 3650),
+                withAttributes: bodyAttributes
+            )
+
+            UIColor(red: 0.12, green: 0.34, blue: 0.78, alpha: 1).setStroke()
+            context.setLineWidth(26)
+            for index in 0..<8 {
+                let y = CGFloat(920 + index * 330)
+                context.move(to: CGPoint(x: 260, y: y))
+                context.addLine(to: CGPoint(x: 2750, y: y + 84))
+                context.strokePath()
+            }
+
+            UIColor(red: 0.82, green: 0.13, blue: 0.14, alpha: 1).setStroke()
+            context.setLineWidth(32)
+            context.move(to: CGPoint(x: 250, y: 3350))
+            context.addLine(to: CGPoint(x: 2700, y: 3500))
+            context.strokePath()
+        }
+
+        guard let data = rendered.jpegData(compressionQuality: 0.86),
+              let jpeg = UIImage(data: data) else {
+            XCTFail("Unable to create high-resolution JPEG fixture")
+            return rendered
+        }
+        return jpeg
+    }
+
     private func makeSyntheticPage() -> UIImage {
         let size = CGSize(width: 1200, height: 1600)
         let format = UIGraphicsImageRendererFormat()

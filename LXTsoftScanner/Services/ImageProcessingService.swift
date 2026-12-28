@@ -187,50 +187,32 @@ enum ImageProcessingService {
     }
 
     private static func smartHD(_ input: CIImage) -> CIImage {
-        let extent = input.extent
-        let longest = max(extent.width, extent.height)
-        let blurRadius = min(max(longest * 0.022, 18), 96)
-
-        let illumination = input
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
-            .cropped(to: extent)
-
-        // Normalize page brightness against the estimated illumination field.
-        // CIDivideBlendMode treats the background image as the numerator, so the
-        // original scan must be the background and the blurred field the source.
-        // Reversing them clips dark strokes to white and produces a blank page.
-        var output = illumination.applyingFilter("CIDivideBlendMode", parameters: [
-            kCIInputBackgroundImageKey: input
+        // Use Apple's document-oriented enhancement instead of dividing by a
+        // blurred illumination map. The division approach is sensitive to JPEG
+        // transfer curves and highlights; on real camera scans those values can
+        // saturate the whole page to white. CIDocumentEnhancer is designed for
+        // scanned text, preserves colored ink, and remains deterministic on
+        // device and simulator.
+        var output = input.applyingFilter("CIDocumentEnhancer", parameters: [
+            kCIInputAmountKey: 0.92
         ])
-        output = clamped(output)
 
-        output = output.applyingFilter("CIToneCurve", parameters: [
-            "inputPoint0": CIVector(x: 0.00, y: 0.00),
-            "inputPoint1": CIVector(x: 0.10, y: 0.015),
-            "inputPoint2": CIVector(x: 0.55, y: 0.72),
-            "inputPoint3": CIVector(x: 0.91, y: 0.99),
-            "inputPoint4": CIVector(x: 1.00, y: 1.00)
-        ])
         output = output.applyingFilter("CIColorControls", parameters: [
-            kCIInputSaturationKey: 0.88,
-            kCIInputContrastKey: 1.16,
-            kCIInputBrightnessKey: 0.028
+            kCIInputSaturationKey: 0.82,
+            kCIInputContrastKey: 1.05,
+            kCIInputBrightnessKey: 0.012
         ])
         output = output.applyingFilter("CIHighlightShadowAdjust", parameters: [
-            "inputShadowAmount": 0.92,
-            "inputHighlightAmount": 0.98
-        ])
-        output = output.applyingFilter("CIVibrance", parameters: [
-            "inputAmount": 0.12
+            "inputShadowAmount": 0.74,
+            "inputHighlightAmount": 0.94
         ])
         output = output.applyingFilter("CINoiseReduction", parameters: [
-            "inputNoiseLevel": 0.18,
-            "inputSharpness": 0.46
+            "inputNoiseLevel": 0.12,
+            "inputSharpness": 0.38
         ])
         output = output.applyingFilter("CIUnsharpMask", parameters: [
-            kCIInputRadiusKey: 1.3,
-            kCIInputIntensityKey: 0.52
+            kCIInputRadiusKey: 1.25,
+            kCIInputIntensityKey: 0.58
         ])
         return clamped(output)
     }
