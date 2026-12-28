@@ -13,23 +13,37 @@ enum ImageProcessingService {
         return CIContext(options: options)
     }()
 
-    // Divides the source by a low-frequency paper/illumination estimate. The
-    // estimate is made from a reduced image so camera noise and letter strokes
-    // do not become part of the paper map. Unlike a hard threshold, this keeps
-    // gray handwriting, small print, red annotations and colored highlights.
+    // Neutralizes uneven paper illumination while preserving thin gray rules,
+    // colored ink and a slight warm-paper tone. The local paper map is a
+    // smoothed maximum so dense text does not incorrectly become the paper.
     private static let normalizeKernel = CIColorKernel(source: """
         kernel vec4 lxtNormalizeDocument(__sample sourcePixel, __sample paperPixel) {
             vec3 source = clamp(sourcePixel.rgb, 0.0, 1.0);
-            vec3 paper = max(paperPixel.rgb, vec3(0.18, 0.18, 0.18));
-            vec3 ratio = source / paper;
+            vec3 paper = max(paperPixel.rgb, vec3(0.16, 0.16, 0.16));
+            vec3 ratio = clamp(source / paper, vec3(0.0, 0.0, 0.0), vec3(1.08, 1.08, 1.08));
 
-            float luminance = dot(ratio, vec3(0.2126, 0.7152, 0.0722));
-            float mapped = clamp((luminance - 0.006) / 0.974, 0.0, 1.0);
-            mapped = pow(mapped, 0.96);
+            // A fixed paper tint keeps output slightly warm instead of forcing
+            // everything to pure white. Gamma 0.96 opens shadow detail a little.
+            vec3 paperTint = vec3(0.918, 0.906, 0.862);
+            vec3 color = pow(max(ratio, vec3(0.0001, 0.0001, 0.0001)), vec3(0.96, 0.96, 0.96)) * paperTint;
 
-            float chromaScale = mapped / max(luminance, 0.001);
-            vec3 color = ratio * chromaScale;
-            color = mix(vec3(mapped, mapped, mapped), color, 0.90);
+            // Compress only the extreme highlights. Soft gray table rules stay
+            // below the shoulder and therefore remain visible.
+            vec3 shoulder = vec3(0.90, 0.90, 0.90) + (color - vec3(0.90, 0.90, 0.90)) * 0.55;
+            color = mix(color, shoulder, step(vec3(0.90, 0.90, 0.90), color));
+
+            // Remove only a small amount of chroma speckle in nearly-neutral
+            // pixels. Saturated red/blue pen strokes are left untouched.
+            float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
+            float high = max(color.r, max(color.g, color.b));
+            float low = min(color.r, min(color.g, color.b));
+            float saturation = high - low;
+            float neutral = clamp((0.035 - saturation) / 0.035, 0.0, 1.0);
+            color = mix(color, vec3(luminance, luminance, luminance), neutral * 0.12);
+
+            // Recover the vivid color of annotations after illumination division.
+            color = vec3(luminance, luminance, luminance)
+                + (color - vec3(luminance, luminance, luminance)) * 1.12;
 
             return vec4(clamp(color, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)), sourcePixel.a);
         }
@@ -66,10 +80,22 @@ enum ImageProcessingService {
         }
         output = rotate(output, quarterTurns: page.rotationQuarterTurns)
 
-        // Work at the requested output resolution before enhancement. This
-        // keeps thumbnails fast and makes edge-enhancement radii predictable.
-        output = resize(output, maxDimension: maxDimension)
-        output = applyFilter(page.filter, to: output)
+        // Smart HD first neutralizes illumination at native crop resolution,
+        // then performs a Lanczos-style enlargement and detail sharpening. This
+        // preserves fine table rules better than enlarging a mostly-white image.
+        if page.filter == .smartHD {
+            output = smartHDBase(output)
+            output = resize(
+                output,
+                maxDimension: maxDimension,
+                allowUpscale: maxDimension >= 1800
+            )
+            output = smartHDSharpen(output)
+        } else {
+            // Other filters retain the fast preview-first pipeline.
+            output = resize(output, maxDimension: maxDimension)
+            output = applyFilter(page.filter, to: output)
+        }
 
         guard let cgImage = context.createCGImage(output, from: output.extent) else {
             return base
@@ -142,7 +168,7 @@ enum ImageProcessingService {
             return clamped(input)
 
         case .smartHD:
-            return smartHD(input)
+            return smartHDBase(input)
 
         case .color:
             var output = input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.24])
@@ -216,21 +242,27 @@ enum ImageProcessingService {
         }
     }
 
-    private static func smartHD(_ input: CIImage) -> CIImage {
+    private static func smartHDBase(_ input: CIImage) -> CIImage {
         var output = normalizeDocument(input)
-        output = output.applyingFilter("CIToneCurve", parameters: toneCurveParameters)
-        output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.20])
-        output = output.applyingFilter("CIColorControls", parameters: [
-            kCIInputSaturationKey: 1.08,
-            kCIInputContrastKey: 1.03,
-            kCIInputBrightnessKey: 0.0
-        ])
+        output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.10])
         output = output.applyingFilter("CINoiseReduction", parameters: [
-            "inputNoiseLevel": 0.022,
-            "inputSharpness": 0.24
+            "inputNoiseLevel": 0.014,
+            "inputSharpness": 0.16
         ])
-        output = sharpen(output, extent: input.extent, intensity: 0.80)
         return clamped(output)
+    }
+
+    private static func smartHDSharpen(_ input: CIImage) -> CIImage {
+        // Two scales recover small print and table hairlines without producing
+        // the coarse halo caused by a single large unsharp radius.
+        let fine = input.applyingFilter("CIUnsharpMask", parameters: [
+            kCIInputRadiusKey: 1.15,
+            kCIInputIntensityKey: 0.72
+        ])
+        return fine.applyingFilter("CIUnsharpMask", parameters: [
+            kCIInputRadiusKey: 2.35,
+            kCIInputIntensityKey: 0.18
+        ])
     }
 
     private static var toneCurveParameters: [String: Any] {
@@ -275,8 +307,22 @@ enum ImageProcessingService {
         let small = translatedToOrigin(
             input.transformed(by: CGAffineTransform(scaleX: analysisScale, y: analysisScale))
         )
-        let blurRadius = max(8.0, min(small.extent.width, small.extent.height) * 0.028)
-        let blurred = small
+
+        // A maximum morphology pass removes thin letters and table rules before
+        // estimating paper brightness. Dense text must not darken its own local
+        // paper estimate, otherwise normalization erases the very detail we need.
+        let paperSource: CIImage
+        if let maximum = CIFilter(name: "CIMorphologyMaximum") {
+            maximum.setValue(small, forKey: kCIInputImageKey)
+            maximum.setValue(4.0, forKey: kCIInputRadiusKey)
+            paperSource = maximum.outputImage?.cropped(to: small.extent) ?? small
+        } else {
+            paperSource = small
+        }
+
+        let blurRatio: CGFloat = CIFilter(name: "CIMorphologyMaximum") == nil ? 0.065 : 0.035
+        let blurRadius = max(8.0, max(small.extent.width, small.extent.height) * blurRatio)
+        let blurred = paperSource
             .clampedToExtent()
             .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
             .cropped(to: small.extent)
@@ -303,10 +349,15 @@ enum ImageProcessingService {
         return sharpen(output, extent: input.extent, intensity: 0.72)
     }
 
-    private static func resize(_ image: CIImage, maxDimension: CGFloat) -> CIImage {
+    private static func resize(
+        _ image: CIImage,
+        maxDimension: CGFloat,
+        allowUpscale: Bool = false
+    ) -> CIImage {
         let extent = image.extent
         let longest = max(extent.width, extent.height)
-        guard longest > maxDimension, longest > 0 else { return image }
+        guard longest > 0, maxDimension > 0 else { return image }
+        guard longest > maxDimension || (allowUpscale && longest < maxDimension) else { return image }
         let scale = maxDimension / longest
         return translatedToOrigin(image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)))
     }

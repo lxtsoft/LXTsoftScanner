@@ -498,8 +498,11 @@ final class DocumentStore: ObservableObject {
     private func saveNewPage(image: UIImage, directory: URL, filter: ScanFilter) throws -> ScanPage {
         let id = UUID()
         let fileName = id.uuidString + ".jpg"
-        let page = ScanPage(id: id, imageFileName: fileName, filter: filter)
         let normalized = ImageProcessingService.normalized(image)
+        var page = ScanPage(id: id, imageFileName: fileName, filter: filter)
+        if filter != .original {
+            page.rotationQuarterTurns = AutoCropService.recommendedRotation(for: normalized)
+        }
         guard let data = normalized.jpegData(compressionQuality: 0.95) else {
             throw DocumentStoreError.imageEncodingFailed
         }

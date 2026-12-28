@@ -80,14 +80,19 @@ final class SmartHDTests: XCTestCase {
             )
             try saveReviewImage(fullOutput, name: "\(stem)_full.jpg", to: outputRoot)
 
+            // Match the real store path: perspective-correct first, then detect
+            // page orientation once and persist it as a quarter-turn correction.
+            let croppedSource = quad.map { AutoCropService.correctedImage(upright, quad: $0) }
+            let detectedRotation = croppedSource.map { AutoCropService.recommendedRotation(for: $0) } ?? 0
             let page = ScanPage(
                 imageFileName: fixture,
                 filter: .smartHD,
-                cropQuad: quad ?? .full
+                rotationQuarterTurns: detectedRotation,
+                cropQuad: .full
             )
             let croppedOutput = ImageProcessingService.render(
                 page: page,
-                original: source,
+                original: croppedSource ?? upright,
                 maxDimension: 4032
             )
             try saveReviewImage(croppedOutput, name: "\(stem)_crop.jpg", to: outputRoot)
@@ -96,15 +101,35 @@ final class SmartHDTests: XCTestCase {
             let quadLine = quad.map {
                 "tl=(\($0.topLeft.x),\($0.topLeft.y)) tr=(\($0.topRight.x),\($0.topRight.y)) bl=(\($0.bottomLeft.x),\($0.bottomLeft.y)) br=(\($0.bottomRight.x),\($0.bottomRight.y))"
             } ?? "nil"
-            let line = "\(fixture) source=\(upright.size.width)x\(upright.size.height) crop=\(croppedOutput.size.width)x\(croppedOutput.size.height) mean=\(metrics.mean) std=\(metrics.standardDeviation) p05=\(metrics.p05) p50=\(metrics.p50) p95=\(metrics.p95) dark=\(metrics.darkRatio) saturated=\(metrics.saturatedRatio) edge=\(metrics.edgeEnergy) quad=\(quadLine)"
+            let line = "\(fixture) source=\(upright.size.width)x\(upright.size.height) crop=\(croppedOutput.size.width)x\(croppedOutput.size.height) rotation=\(detectedRotation) mean=\(metrics.mean) std=\(metrics.standardDeviation) p05=\(metrics.p05) p50=\(metrics.p50) p95=\(metrics.p95) dark=\(metrics.darkRatio) saturated=\(metrics.saturatedRatio) edge=\(metrics.edgeEnergy) quad=\(quadLine)"
             print("REAL_FIXTURE \(line)")
             manifest.append(line)
 
             if quad != nil {
-                XCTAssertGreaterThan(metrics.mean, 170, "\(fixture): cropped page is unexpectedly dark")
-                XCTAssertLessThan(metrics.mean, 254.8, "\(fixture): cropped page appears blank")
-                XCTAssertGreaterThan(metrics.standardDeviation, 12, "\(fixture): document detail disappeared")
-                XCTAssertGreaterThan(metrics.darkRatio, 0.0005, "\(fixture): ink disappeared")
+                XCTAssertGreaterThan(metrics.mean, 185, "\(fixture): cropped page is unexpectedly dark")
+                XCTAssertLessThan(metrics.mean, 238, "\(fixture): output is still washed out")
+                XCTAssertGreaterThan(metrics.standardDeviation, 24, "\(fixture): document detail disappeared")
+                XCTAssertGreaterThan(metrics.darkRatio, 0.012, "\(fixture): ink disappeared")
+                XCTAssertGreaterThan(metrics.p50, 200, "\(fixture): paper is too dark")
+                XCTAssertLessThan(metrics.p50, 242, "\(fixture): paper is clipped to white")
+                XCTAssertLessThan(metrics.p95, 247, "\(fixture): highlights are clipped to white")
+                XCTAssertGreaterThanOrEqual(
+                    max(croppedOutput.size.width, croppedOutput.size.height),
+                    2800,
+                    "\(fixture): Smart HD output was not enlarged to a usable scan resolution"
+                )
+
+                if fixture == "real_03_rotation.jpg" {
+                    XCTAssertEqual(detectedRotation % 2, 1, "Sideways document must be rotated by 90 degrees")
+                    XCTAssertGreaterThan(
+                        croppedOutput.size.width,
+                        croppedOutput.size.height,
+                        "Landscape document must be upright after automatic rotation"
+                    )
+                }
+                if fixture == "real_04_notes.jpg" {
+                    XCTAssertGreaterThan(metrics.saturatedRatio, 0.018, "Red/blue pen annotations must stay vivid")
+                }
 
                 let attachment = XCTAttachment(image: croppedOutput)
                 attachment.name = "\(stem)-cropped-smart-hd.jpg"
@@ -118,7 +143,7 @@ final class SmartHDTests: XCTestCase {
             atomically: true,
             encoding: .utf8
         )
-        XCTAssertGreaterThanOrEqual(detectedCount, 1, "At least one real photo must produce a usable document quad")
+        XCTAssertGreaterThanOrEqual(detectedCount, 5, "Most real photos must produce a usable document quad")
     }
 
     private func fixtureURL(_ name: String) throws -> URL {
