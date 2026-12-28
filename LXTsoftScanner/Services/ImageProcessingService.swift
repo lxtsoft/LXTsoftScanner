@@ -2,6 +2,11 @@ import UIKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
+enum SmartHDProfile {
+    case warmColor
+    case whiteBackground
+}
+
 enum ImageProcessingService {
     private static let context: CIContext = {
         let options: [CIContextOption: Any] = [
@@ -72,6 +77,7 @@ enum ImageProcessingService {
         page: ScanPage,
         original: UIImage,
         maxDimension: CGFloat = 2400,
+        smartHDProfile: SmartHDProfile = .whiteBackground,
         includeAnnotations: Bool = true,
         watermark: WatermarkConfiguration? = nil
     ) -> UIImage {
@@ -88,7 +94,7 @@ enum ImageProcessingService {
         // then performs a Lanczos-style enlargement and detail sharpening. This
         // preserves fine table rules better than enlarging a mostly-white image.
         if page.filter == .smartHD {
-            output = smartHDBase(output)
+            output = smartHDBase(output, profile: smartHDProfile)
             output = resize(
                 output,
                 maxDimension: maxDimension,
@@ -172,7 +178,7 @@ enum ImageProcessingService {
             return clamped(input)
 
         case .smartHD:
-            return smartHDBase(input)
+            return smartHDBase(input, profile: .whiteBackground)
 
         case .color:
             var output = input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.24])
@@ -246,7 +252,8 @@ enum ImageProcessingService {
         }
     }
 
-    private static func smartHDBase(_ input: CIImage) -> CIImage {
+    private static func smartHDBase(_ input: CIImage, profile: SmartHDProfile) -> CIImage {
+        _ = profile
         var output = normalizeDocument(input)
         output = output.applyingFilter("CIToneCurve", parameters: smartHDToneCurveParameters)
         output = output.applyingFilter("CIColorControls", parameters: [
