@@ -258,7 +258,7 @@ enum ImageProcessingService {
         // the coarse halo caused by a single large unsharp radius.
         let fine = input.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 1.15,
-            kCIInputIntensityKey: 0.72
+            kCIInputIntensityKey: 0.86
         ])
         return fine.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 2.35,
@@ -271,8 +271,8 @@ enum ImageProcessingService {
         // pure white. The steep middle section recovers faint gray fine print.
         [
             "inputPoint0": CIVector(x: 0.00, y: 0.00),
-            "inputPoint1": CIVector(x: 0.30, y: 0.06),
-            "inputPoint2": CIVector(x: 0.55, y: 0.24),
+            "inputPoint1": CIVector(x: 0.30, y: 0.03),
+            "inputPoint2": CIVector(x: 0.55, y: 0.15),
             "inputPoint3": CIVector(x: 0.88, y: 0.90),
             "inputPoint4": CIVector(x: 1.00, y: 1.00)
         ]
