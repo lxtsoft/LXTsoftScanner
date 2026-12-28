@@ -18,6 +18,15 @@ enum DocumentStoreError: LocalizedError {
     }
 }
 
+enum ScanPageProcessingSource {
+    /// VNDocumentCamera already supplies perspective-corrected, display-upright pages.
+    case documentCamera
+    /// Gallery/files need local rectangle detection and conservative orientation correction.
+    case photoImport
+    /// PDF pages and generated images are already rendered in their intended orientation.
+    case rendered
+}
+
 @MainActor
 final class DocumentStore: ObservableObject {
     @Published private(set) var documents: [ScanDocument] = []
@@ -61,7 +70,8 @@ final class DocumentStore: ObservableObject {
         mode: ScanMode,
         images: [UIImage],
         folder: String = "我的文档",
-        tags: [String] = []
+        tags: [String] = [],
+        source: ScanPageProcessingSource = .rendered
     ) throws -> ScanDocument {
         guard !images.isEmpty else { throw DocumentStoreError.emptyDocument }
         let id = UUID()
@@ -73,7 +83,8 @@ final class DocumentStore: ObservableObject {
                 try saveNewPage(
                     image: image,
                     directory: directory,
-                    filter: mode.recommendedFilter
+                    filter: mode.recommendedFilter,
+                    source: source
                 )
             }
             let now = Date()
@@ -96,7 +107,12 @@ final class DocumentStore: ObservableObject {
         }
     }
 
-    func addPages(documentID: UUID, images: [UIImage], filter: ScanFilter? = nil) throws {
+    func addPages(
+        documentID: UUID,
+        images: [UIImage],
+        filter: ScanFilter? = nil,
+        source: ScanPageProcessingSource = .rendered
+    ) throws {
         guard !images.isEmpty else { throw DocumentStoreError.emptyDocument }
         guard let index = documents.firstIndex(where: { $0.id == documentID }) else {
             throw DocumentStoreError.documentNotFound
@@ -108,7 +124,8 @@ final class DocumentStore: ObservableObject {
             try saveNewPage(
                 image: image,
                 directory: directory,
-                filter: targetFilter
+                filter: targetFilter,
+                source: source
             )
         }
         documents[index].pages.append(contentsOf: newPages)
@@ -123,7 +140,12 @@ final class DocumentStore: ObservableObject {
         }
         let directory = documentDirectory(id: documentID)
         let pages = try pageImages.map {
-            try saveNewPage(image: $0, directory: directory, filter: documents[index].scanMode.recommendedFilter)
+            try saveNewPage(
+                image: $0,
+                directory: directory,
+                filter: documents[index].scanMode.recommendedFilter,
+                source: .rendered
+            )
         }
         let insertion = min(max(insertionIndex ?? documents[index].pages.count, 0), documents[index].pages.count)
         documents[index].pages.insert(contentsOf: pages, at: insertion)
@@ -279,7 +301,12 @@ final class DocumentStore: ObservableObject {
             let image = loadOriginal(documentID: documentID, page: originalPage)
         else { throw DocumentStoreError.pageNotFound }
 
-        var copy = try saveNewPage(image: image, directory: documentDirectory(id: documentID), filter: originalPage.filter)
+        var copy = try saveNewPage(
+            image: image,
+            directory: documentDirectory(id: documentID),
+            filter: originalPage.filter,
+            source: .rendered
+        )
         copy.cropQuad = originalPage.cropQuad
         copy.rotationQuarterTurns = originalPage.rotationQuarterTurns
         copy.annotations = originalPage.annotations
@@ -495,13 +522,39 @@ final class DocumentStore: ObservableObject {
         try? fileManager.createDirectory(at: PDFService.exportsDirectory(), withIntermediateDirectories: true)
     }
 
-    private func saveNewPage(image: UIImage, directory: URL, filter: ScanFilter) throws -> ScanPage {
+    private func saveNewPage(
+        image: UIImage,
+        directory: URL,
+        filter: ScanFilter,
+        source: ScanPageProcessingSource
+    ) throws -> ScanPage {
         let id = UUID()
         let fileName = id.uuidString + ".jpg"
         let normalized = ImageProcessingService.normalized(image)
         var page = ScanPage(id: id, imageFileName: fileName, filter: filter)
-        if filter != .original {
-            page.rotationQuarterTurns = AutoCropService.recommendedRotation(for: normalized)
+
+        if source == .photoImport {
+            page.cropQuad = AutoCropService.detectQuad(in: normalized) ?? .full
+
+            // Detect text orientation only after perspective correction. Half-turn
+            // guesses are deliberately disabled because handwriting can make
+            // upside-down OCR scores look deceptively strong; manual rotation
+            // remains available for those rare pages.
+            let geometryPage = ScanPage(
+                imageFileName: "geometry-preview",
+                filter: .original,
+                cropQuad: page.cropQuad
+            )
+            let correctedPreview = ImageProcessingService.render(
+                page: geometryPage,
+                original: normalized,
+                maxDimension: 1800,
+                includeAnnotations: false
+            )
+            page.rotationQuarterTurns = AutoCropService.recommendedRotation(
+                for: correctedPreview,
+                allowsHalfTurn: false
+            )
         }
         guard let data = normalized.jpegData(compressionQuality: 0.95) else {
             throw DocumentStoreError.imageEncodingFailed

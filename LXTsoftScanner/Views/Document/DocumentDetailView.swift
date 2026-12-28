@@ -62,7 +62,7 @@ struct DocumentDetailView: View {
         .sheet(isPresented: $showCamera) {
             DocumentCameraView { images in
                 showCamera = false
-                addImages(images)
+                addImages(images, source: .documentCamera)
             } onCancel: {
                 showCamera = false
             }
@@ -393,16 +393,16 @@ struct DocumentDetailView: View {
             }
             await MainActor.run {
                 showPhotoPicker = false
-                addImages(images)
+                addImages(images, source: .photoImport)
                 busyText = ""
             }
         }
     }
 
-    private func addImages(_ images: [UIImage]) {
+    private func addImages(_ images: [UIImage], source: ScanPageProcessingSource) {
         guard !images.isEmpty else { return }
         do {
-            try store.addPages(documentID: documentID, images: images)
+            try store.addPages(documentID: documentID, images: images, source: source)
         } catch {
             errorMessage = error.localizedDescription
         }

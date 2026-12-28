@@ -19,31 +19,35 @@ enum ImageProcessingService {
     private static let normalizeKernel = CIColorKernel(source: """
         kernel vec4 lxtNormalizeDocument(__sample sourcePixel, __sample paperPixel) {
             vec3 source = clamp(sourcePixel.rgb, 0.0, 1.0);
-            vec3 paper = max(paperPixel.rgb, vec3(0.16, 0.16, 0.16));
-            vec3 ratio = clamp(source / paper, vec3(0.0, 0.0, 0.0), vec3(1.08, 1.08, 1.08));
+            vec3 paper = max(paperPixel.rgb, vec3(0.14, 0.14, 0.14));
 
-            // A fixed paper tint keeps output slightly warm instead of forcing
-            // everything to pure white. Gamma 0.96 opens shadow detail a little.
-            vec3 paperTint = vec3(0.918, 0.906, 0.862);
-            vec3 color = pow(max(ratio, vec3(0.0001, 0.0001, 0.0001)), vec3(0.96, 0.96, 0.96)) * paperTint;
+            // Strip the paper color and uneven illumination by mapping the local
+            // paper sample to a neutral near-white target. Ink keeps its density
+            // because the same local correction is applied to every channel.
+            vec3 paperTarget = vec3(0.992, 0.990, 0.984);
+            vec3 color = clamp(
+                source / paper * paperTarget,
+                vec3(0.0, 0.0, 0.0),
+                vec3(1.12, 1.12, 1.12)
+            );
 
-            // Compress only the extreme highlights. Soft gray table rules stay
-            // below the shoulder and therefore remain visible.
-            vec3 shoulder = vec3(0.90, 0.90, 0.90) + (color - vec3(0.90, 0.90, 0.90)) * 0.55;
-            color = mix(color, shoulder, step(vec3(0.90, 0.90, 0.90), color));
-
-            // Remove only a small amount of chroma speckle in nearly-neutral
-            // pixels. Saturated red/blue pen strokes are left untouched.
             float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
             float high = max(color.r, max(color.g, color.b));
             float low = min(color.r, min(color.g, color.b));
-            float saturation = high - low;
-            float neutral = clamp((0.035 - saturation) / 0.035, 0.0, 1.0);
-            color = mix(color, vec3(luminance, luminance, luminance), neutral * 0.12);
+            float chroma = high - low;
 
-            // Recover the vivid color of annotations after illumination division.
+            // Preserve colored pen strokes, but neutralize bright paper stains.
             color = vec3(luminance, luminance, luminance)
-                + (color - vec3(luminance, luminance, luminance)) * 1.12;
+                + (color - vec3(luminance, luminance, luminance)) * 1.16;
+            float brightStain = smoothstep(0.025, 0.16, chroma) * smoothstep(0.72, 0.96, luminance);
+            color = mix(color, vec3(luminance), brightStain * 0.52);
+
+            // Match the clean scanning style of the reference: only bright,
+            // nearly-neutral paper is clipped to white. Gray rules, pencil and
+            // small print remain below this mask and therefore survive.
+            float neutralPaper = (1.0 - smoothstep(0.012, 0.085, chroma))
+                * smoothstep(0.76, 0.95, luminance);
+            color = mix(color, vec3(1.0), neutralPaper * 0.92);
 
             return vec4(clamp(color, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)), sourcePixel.a);
         }
@@ -245,10 +249,15 @@ enum ImageProcessingService {
     private static func smartHDBase(_ input: CIImage) -> CIImage {
         var output = normalizeDocument(input)
         output = output.applyingFilter("CIToneCurve", parameters: smartHDToneCurveParameters)
-        output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.10])
+        output = output.applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: 1.10,
+            kCIInputContrastKey: 1.06,
+            kCIInputBrightnessKey: 0.0
+        ])
+        output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.12])
         output = output.applyingFilter("CINoiseReduction", parameters: [
-            "inputNoiseLevel": 0.014,
-            "inputSharpness": 0.16
+            "inputNoiseLevel": 0.008,
+            "inputSharpness": 0.10
         ])
         return clamped(output)
     }
@@ -257,12 +266,12 @@ enum ImageProcessingService {
         // Two scales recover small print and table hairlines without producing
         // the coarse halo caused by a single large unsharp radius.
         let fine = input.applyingFilter("CIUnsharpMask", parameters: [
-            kCIInputRadiusKey: 1.15,
-            kCIInputIntensityKey: 0.86
+            kCIInputRadiusKey: 1.05,
+            kCIInputIntensityKey: 0.76
         ])
         return fine.applyingFilter("CIUnsharpMask", parameters: [
-            kCIInputRadiusKey: 2.35,
-            kCIInputIntensityKey: 0.18
+            kCIInputRadiusKey: 2.20,
+            kCIInputIntensityKey: 0.12
         ])
     }
 
@@ -271,9 +280,9 @@ enum ImageProcessingService {
         // pure white. The steep middle section recovers faint gray fine print.
         [
             "inputPoint0": CIVector(x: 0.00, y: 0.00),
-            "inputPoint1": CIVector(x: 0.30, y: 0.03),
-            "inputPoint2": CIVector(x: 0.55, y: 0.15),
-            "inputPoint3": CIVector(x: 0.88, y: 0.90),
+            "inputPoint1": CIVector(x: 0.16, y: 0.012),
+            "inputPoint2": CIVector(x: 0.52, y: 0.38),
+            "inputPoint3": CIVector(x: 0.86, y: 0.95),
             "inputPoint4": CIVector(x: 1.00, y: 1.00)
         ]
     }
@@ -327,13 +336,13 @@ enum ImageProcessingService {
         let paperSource: CIImage
         if let maximum = CIFilter(name: "CIMorphologyMaximum") {
             maximum.setValue(small, forKey: kCIInputImageKey)
-            maximum.setValue(4.0, forKey: kCIInputRadiusKey)
+            maximum.setValue(6.0, forKey: kCIInputRadiusKey)
             paperSource = maximum.outputImage?.cropped(to: small.extent) ?? small
         } else {
             paperSource = small
         }
 
-        let blurRatio: CGFloat = CIFilter(name: "CIMorphologyMaximum") == nil ? 0.065 : 0.035
+        let blurRatio: CGFloat = CIFilter(name: "CIMorphologyMaximum") == nil ? 0.065 : 0.045
         let blurRadius = max(8.0, max(small.extent.width, small.extent.height) * blurRatio)
         let blurred = paperSource
             .clampedToExtent()

@@ -81,9 +81,11 @@ final class SmartHDTests: XCTestCase {
             try saveReviewImage(fullOutput, name: "\(stem)_full.jpg", to: outputRoot)
 
             // Match the real store path: perspective-correct first, then detect
-            // page orientation once and persist it as a quarter-turn correction.
+            // page orientation conservatively; 180-degree guesses are disabled.
             let croppedSource = quad.map { AutoCropService.correctedImage(upright, quad: $0) }
-            let detectedRotation = croppedSource.map { AutoCropService.recommendedRotation(for: $0) } ?? 0
+            let detectedRotation = croppedSource.map {
+                AutoCropService.recommendedRotation(for: $0, allowsHalfTurn: false)
+            } ?? 0
             let page = ScanPage(
                 imageFileName: fixture,
                 filter: .smartHD,
@@ -98,27 +100,35 @@ final class SmartHDTests: XCTestCase {
             try saveReviewImage(croppedOutput, name: "\(stem)_crop.jpg", to: outputRoot)
 
             let metrics = try ImageMetrics(image: croppedOutput)
+            let baselineMetrics = try ImageMetrics(image: croppedSource ?? upright)
             let quadLine = quad.map {
                 "tl=(\($0.topLeft.x),\($0.topLeft.y)) tr=(\($0.topRight.x),\($0.topRight.y)) bl=(\($0.bottomLeft.x),\($0.bottomLeft.y)) br=(\($0.bottomRight.x),\($0.bottomRight.y))"
             } ?? "nil"
-            let line = "\(fixture) source=\(upright.size.width)x\(upright.size.height) crop=\(croppedOutput.size.width)x\(croppedOutput.size.height) rotation=\(detectedRotation) mean=\(metrics.mean) std=\(metrics.standardDeviation) p05=\(metrics.p05) p50=\(metrics.p50) p95=\(metrics.p95) dark=\(metrics.darkRatio) saturated=\(metrics.saturatedRatio) edge=\(metrics.edgeEnergy) quad=\(quadLine)"
+            let line = "\(fixture) source=\(upright.size.width)x\(upright.size.height) crop=\(croppedOutput.size.width)x\(croppedOutput.size.height) rotation=\(detectedRotation) mean=\(metrics.mean) std=\(metrics.standardDeviation) p05=\(metrics.p05) p50=\(metrics.p50) p95=\(metrics.p95) dark=\(metrics.darkRatio) saturated=\(metrics.saturatedRatio) edge=\(metrics.edgeEnergy) paperChroma=\(metrics.paperChroma) paperYellowBias=\(metrics.paperYellowBias) quad=\(quadLine)"
             print("REAL_FIXTURE \(line)")
             manifest.append(line)
 
             if quad != nil {
-                XCTAssertGreaterThan(metrics.mean, 185, "\(fixture): cropped page is unexpectedly dark")
-                XCTAssertLessThan(metrics.mean, 238, "\(fixture): output is still washed out")
+                XCTAssertGreaterThan(metrics.mean, 225, "\(fixture): cropped page is unexpectedly dark")
+                XCTAssertLessThan(metrics.mean, 252, "\(fixture): output is still washed out")
                 XCTAssertGreaterThan(metrics.standardDeviation, 24, "\(fixture): document detail disappeared")
-                XCTAssertGreaterThan(metrics.darkRatio, 0.012, "\(fixture): ink disappeared")
-                XCTAssertGreaterThan(metrics.p50, 200, "\(fixture): paper is too dark")
-                XCTAssertLessThan(metrics.p50, 242, "\(fixture): paper is clipped to white")
-                XCTAssertLessThan(metrics.p95, 247, "\(fixture): highlights are clipped to white")
+                XCTAssertGreaterThan(metrics.darkRatio, 0.010, "\(fixture): ink disappeared")
+                XCTAssertGreaterThan(metrics.darkRatio, baselineMetrics.darkRatio * 0.55, "\(fixture): ink density dropped excessively")
+                XCTAssertGreaterThan(metrics.edgeEnergy, baselineMetrics.edgeEnergy * 0.72, "\(fixture): edge detail dropped excessively")
+                XCTAssertGreaterThanOrEqual(metrics.p50, 246, "\(fixture): paper is too dark")
+                XCTAssertLessThanOrEqual(metrics.p50, 255, "\(fixture): paper statistics are invalid")
+                XCTAssertGreaterThanOrEqual(metrics.p95, 250, "\(fixture): reference-style clean white paper was not reached")
+                XCTAssertLessThan(metrics.paperChroma, 10.0, "\(fixture): bright paper still has a color cast")
+                XCTAssertLessThan(metrics.paperYellowBias, 8.0, "\(fixture): paper still looks yellow")
                 XCTAssertGreaterThanOrEqual(
                     max(croppedOutput.size.width, croppedOutput.size.height),
                     2800,
                     "\(fixture): Smart HD output was not enlarged to a usable scan resolution"
                 )
 
+                if fixture != "real_03_rotation.jpg" {
+                    XCTAssertEqual(detectedRotation % 2, 0, "Upright import must not receive a 180-degree auto-turn")
+                }
                 if fixture == "real_03_rotation.jpg" {
                     XCTAssertEqual(detectedRotation % 2, 1, "Sideways document must be rotated by 90 degrees")
                     XCTAssertGreaterThan(
@@ -300,6 +310,8 @@ private struct ImageMetrics {
     let p05: Double
     let p50: Double
     let p95: Double
+    let paperChroma: Double
+    let paperYellowBias: Double
 
     init(image: UIImage) throws {
         guard let cgImage = image.cgImage else {
@@ -331,6 +343,9 @@ private struct ImageMetrics {
         var squareSum = 0.0
         var darkCount = 0
         var saturatedCount = 0
+        var paperChromaSum = 0.0
+        var paperYellowBiasSum = 0.0
+        var paperSampleCount = 0
         for y in 0..<height {
             for x in 0..<width {
                 let offset = (y * width + x) * 4
@@ -344,6 +359,11 @@ private struct ImageMetrics {
                 if value < 100 { darkCount += 1 }
                 let chroma = max(red, green, blue) - min(red, green, blue)
                 if chroma > 24 && max(red, green, blue) > 60 { saturatedCount += 1 }
+                if value >= 190 && chroma <= 64 {
+                    paperChromaSum += chroma
+                    paperYellowBiasSum += max(0, red - blue)
+                    paperSampleCount += 1
+                }
             }
         }
 
@@ -367,6 +387,8 @@ private struct ImageMetrics {
         standardDeviation = sqrt(variance)
         darkRatio = Double(darkCount) / Double(count)
         saturatedRatio = Double(saturatedCount) / Double(count)
+        paperChroma = paperSampleCount > 0 ? paperChromaSum / Double(paperSampleCount) : 0
+        paperYellowBias = paperSampleCount > 0 ? paperYellowBiasSum / Double(paperSampleCount) : 0
         edgeEnergy = edgeCount > 0 ? edgeTotal / Double(edgeCount) : 0
 
         let sorted = luminance.sorted()

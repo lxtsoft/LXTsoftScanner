@@ -148,7 +148,7 @@ struct HomeView: View {
         }
         .fullScreenCover(item: $cameraRequest) { request in
             DocumentCameraView { images in
-                createDocument(images: images, mode: request.mode)
+                createDocument(images: images, mode: request.mode, source: .documentCamera)
             } onCancel: {
                 cameraRequest = nil
             }
@@ -472,7 +472,7 @@ struct HomeView: View {
                 if images.isEmpty {
                     errorMessage = "没有读取到可用照片。"
                 } else {
-                    createDocument(images: images, mode: selectedMode)
+                    createDocument(images: images, mode: selectedMode, source: .photoImport)
                 }
                 isImporting = false
             }
@@ -502,7 +502,7 @@ struct HomeView: View {
                         if images.isEmpty {
                             errorMessage = "文件中没有可用页面。"
                         } else {
-                            createDocument(images: images, mode: selectedMode)
+                            createDocument(images: images, mode: selectedMode, source: .photoImport)
                         }
                         isImporting = false
                     }
@@ -516,12 +516,17 @@ struct HomeView: View {
         }
     }
 
-    private func createDocument(images: [UIImage], mode: ScanMode) {
+    private func createDocument(
+        images: [UIImage],
+        mode: ScanMode,
+        source: ScanPageProcessingSource
+    ) {
         do {
             _ = try store.createDocument(
                 title: "扫描 \(Date().chineseShortString)",
                 mode: mode,
-                images: images
+                images: images,
+                source: source
             )
             cameraRequest = nil
         } catch {

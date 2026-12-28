@@ -30,7 +30,7 @@ enum AutoCropService {
         }
     }
 
-    static func recommendedRotation(for image: UIImage) -> Int {
+    static func recommendedRotation(for image: UIImage, allowsHalfTurn: Bool = true) -> Int {
         let maxAnalysisDimension: CGFloat = 1600
         let longest = max(image.size.width, image.size.height)
         let analysisScale = longest > maxAnalysisDimension ? maxAnalysisDimension / longest : 1
@@ -98,7 +98,8 @@ enum AutoCropService {
             "turns=\($0.turns) observations=\($0.observations) score=\($0.score)"
         }.joined(separator: " | "))
         #endif
-        guard let best = scores.max(by: { $0.score < $1.score }),
+        let eligibleScores = allowsHalfTurn ? scores : scores.filter { $0.turns % 2 == 1 }
+        guard let best = eligibleScores.max(by: { $0.score < $1.score }),
               best.turns != 0,
               best.observations >= 1,
               best.score > baseline + 1.10,
