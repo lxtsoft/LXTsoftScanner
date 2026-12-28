@@ -271,8 +271,8 @@ enum ImageProcessingService {
         // pure white. The steep middle section recovers faint gray fine print.
         [
             "inputPoint0": CIVector(x: 0.00, y: 0.00),
-            "inputPoint1": CIVector(x: 0.30, y: 0.18),
-            "inputPoint2": CIVector(x: 0.55, y: 0.44),
+            "inputPoint1": CIVector(x: 0.30, y: 0.10),
+            "inputPoint2": CIVector(x: 0.55, y: 0.30),
             "inputPoint3": CIVector(x: 0.88, y: 0.90),
             "inputPoint4": CIVector(x: 1.00, y: 1.00)
         ]
