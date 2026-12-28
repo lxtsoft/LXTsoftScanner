@@ -7,10 +7,33 @@ enum ImageProcessingService {
         let options: [CIContextOption: Any] = [
             .useSoftwareRenderer: false,
             .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
-            .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any
+            .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
+            .cacheIntermediates: true
         ]
         return CIContext(options: options)
     }()
+
+    // Divides the source by a low-frequency paper/illumination estimate. The
+    // estimate is made from a reduced image so camera noise and letter strokes
+    // do not become part of the paper map. Unlike a hard threshold, this keeps
+    // gray handwriting, small print, red annotations and colored highlights.
+    private static let normalizeKernel = CIColorKernel(source: """
+        kernel vec4 lxtNormalizeDocument(__sample sourcePixel, __sample paperPixel) {
+            vec3 source = clamp(sourcePixel.rgb, 0.0, 1.0);
+            vec3 paper = max(paperPixel.rgb, vec3(0.18, 0.18, 0.18));
+            vec3 ratio = source / paper;
+
+            float luminance = dot(ratio, vec3(0.2126, 0.7152, 0.0722));
+            float mapped = clamp((luminance - 0.006) / 0.974, 0.0, 1.0);
+            mapped = pow(mapped, 0.96);
+
+            float chromaScale = mapped / max(luminance, 0.001);
+            vec3 color = ratio * chromaScale;
+            color = mix(vec3(mapped, mapped, mapped), color, 0.90);
+
+            return vec4(clamp(color, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)), sourcePixel.a);
+        }
+        """)
 
     static func normalized(_ image: UIImage) -> UIImage {
         let targetSize = image.size
@@ -42,8 +65,11 @@ enum ImageProcessingService {
             output = perspectiveCorrected(output, quad: page.cropQuad)
         }
         output = rotate(output, quarterTurns: page.rotationQuarterTurns)
-        output = applyFilter(page.filter, to: output)
+
+        // Work at the requested output resolution before enhancement. This
+        // keeps thumbnails fast and makes edge-enhancement radii predictable.
         output = resize(output, maxDimension: maxDimension)
+        output = applyFilter(page.filter, to: output)
 
         guard let cgImage = context.createCGImage(output, from: output.extent) else {
             return base
@@ -111,110 +137,170 @@ enum ImageProcessingService {
     }
 
     private static func applyFilter(_ filter: ScanFilter, to input: CIImage) -> CIImage {
-        var output = input
-
         switch filter {
         case .original:
-            return output
+            return clamped(input)
 
         case .smartHD:
-            output = smartHD(output)
+            return smartHD(input)
 
         case .color:
-            output = output.applyingFilter("CIExposureAdjust", parameters: [
-                kCIInputEVKey: 0.08
-            ])
-            output = output.applyingFilter("CIVibrance", parameters: [
-                "inputAmount": 0.18
-            ])
+            var output = input.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.24])
+            output = output.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.08])
             output = output.applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: 1.04,
-                kCIInputContrastKey: 1.06,
-                kCIInputBrightnessKey: 0.01
+                kCIInputSaturationKey: 1.10,
+                kCIInputContrastKey: 1.07,
+                kCIInputBrightnessKey: 0.008
             ])
+            output = sharpen(output, extent: input.extent, intensity: 0.52)
+            return clamped(output)
 
         case .lighten:
-            output = output.applyingFilter("CIHighlightShadowAdjust", parameters: [
-                "inputShadowAmount": 0.84,
-                "inputHighlightAmount": 1.0
+            var output = input.applyingFilter("CIHighlightShadowAdjust", parameters: [
+                "inputShadowAmount": 0.82,
+                "inputHighlightAmount": 0.96
             ])
+            output = output.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.16])
             output = output.applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: 0.82,
-                kCIInputContrastKey: 1.09,
-                kCIInputBrightnessKey: 0.055
+                kCIInputSaturationKey: 0.92,
+                kCIInputContrastKey: 1.12,
+                kCIInputBrightnessKey: 0.035
             ])
+            output = sharpen(output, extent: input.extent, intensity: 0.62)
+            return clamped(output)
 
         case .grayscale:
+            var output = normalizeDocument(input)
             output = output.applyingFilter("CIPhotoEffectMono")
+            output = output.applyingFilter("CIToneCurve", parameters: toneCurveParameters)
             output = output.applyingFilter("CIColorControls", parameters: [
-                kCIInputContrastKey: 1.16,
-                kCIInputBrightnessKey: 0.02
+                kCIInputContrastKey: 1.08
             ])
+            output = sharpen(output, extent: input.extent, intensity: 0.68)
+            return clamped(output)
 
         case .blackAndWhite:
+            var output = normalizeDocument(input)
             output = output.applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: 0,
-                kCIInputContrastKey: 1.0,
-                kCIInputBrightnessKey: 0.02
+                kCIInputSaturationKey: 0.0
             ])
             output = output.applyingFilter("CIToneCurve", parameters: [
                 "inputPoint0": CIVector(x: 0.00, y: 0.00),
-                "inputPoint1": CIVector(x: 0.18, y: 0.07),
-                "inputPoint2": CIVector(x: 0.55, y: 0.70),
-                "inputPoint3": CIVector(x: 0.84, y: 0.96),
+                "inputPoint1": CIVector(x: 0.12, y: 0.005),
+                "inputPoint2": CIVector(x: 0.48, y: 0.42),
+                "inputPoint3": CIVector(x: 0.82, y: 0.97),
                 "inputPoint4": CIVector(x: 1.00, y: 1.00)
             ])
             output = output.applyingFilter("CIColorControls", parameters: [
-                kCIInputContrastKey: 1.18
+                kCIInputContrastKey: 1.10
             ])
+            output = sharpen(output, extent: input.extent, intensity: 0.76)
+            return clamped(output)
 
         case .ink:
+            var output = normalizeDocument(input)
             output = output.applyingFilter("CIPhotoEffectMono")
             output = output.applyingFilter("CIToneCurve", parameters: [
-                "inputPoint0": CIVector(x: 0.00, y: 0.02),
-                "inputPoint1": CIVector(x: 0.16, y: 0.03),
-                "inputPoint2": CIVector(x: 0.48, y: 0.64),
-                "inputPoint3": CIVector(x: 0.78, y: 0.95),
+                "inputPoint0": CIVector(x: 0.00, y: 0.01),
+                "inputPoint1": CIVector(x: 0.13, y: 0.01),
+                "inputPoint2": CIVector(x: 0.46, y: 0.45),
+                "inputPoint3": CIVector(x: 0.80, y: 0.96),
                 "inputPoint4": CIVector(x: 1.00, y: 1.00)
             ])
             output = output.applyingFilter("CIColorControls", parameters: [
-                kCIInputContrastKey: 1.24,
-                kCIInputBrightnessKey: 0.03
+                kCIInputContrastKey: 1.16,
+                kCIInputBrightnessKey: 0.005
             ])
+            output = sharpen(output, extent: input.extent, intensity: 0.80)
+            return clamped(output)
         }
-
-        return clamped(output)
     }
 
     private static func smartHD(_ input: CIImage) -> CIImage {
-        // Use Apple's document-oriented enhancement instead of dividing by a
-        // blurred illumination map. The division approach is sensitive to JPEG
-        // transfer curves and highlights; on real camera scans those values can
-        // saturate the whole page to white. CIDocumentEnhancer is designed for
-        // scanned text, preserves colored ink, and remains deterministic on
-        // device and simulator.
-        var output = input.applyingFilter("CIDocumentEnhancer", parameters: [
-            kCIInputAmountKey: 0.92
-        ])
-
+        var output = normalizeDocument(input)
+        output = output.applyingFilter("CIToneCurve", parameters: toneCurveParameters)
+        output = output.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.20])
         output = output.applyingFilter("CIColorControls", parameters: [
-            kCIInputSaturationKey: 0.82,
-            kCIInputContrastKey: 1.05,
-            kCIInputBrightnessKey: 0.012
-        ])
-        output = output.applyingFilter("CIHighlightShadowAdjust", parameters: [
-            "inputShadowAmount": 0.74,
-            "inputHighlightAmount": 0.94
+            kCIInputSaturationKey: 1.08,
+            kCIInputContrastKey: 1.03,
+            kCIInputBrightnessKey: 0.0
         ])
         output = output.applyingFilter("CINoiseReduction", parameters: [
-            "inputNoiseLevel": 0.12,
-            "inputSharpness": 0.38
+            "inputNoiseLevel": 0.022,
+            "inputSharpness": 0.24
         ])
-        output = output.applyingFilter("CIUnsharpMask", parameters: [
-            kCIInputRadiusKey: 1.25,
-            kCIInputIntensityKey: 0.58
-        ])
+        output = sharpen(output, extent: input.extent, intensity: 0.80)
         return clamped(output)
+    }
+
+    private static var toneCurveParameters: [String: Any] {
+        [
+            "inputPoint0": CIVector(x: 0.00, y: 0.00),
+            "inputPoint1": CIVector(x: 0.10, y: 0.025),
+            "inputPoint2": CIVector(x: 0.48, y: 0.54),
+            "inputPoint3": CIVector(x: 0.82, y: 0.985),
+            "inputPoint4": CIVector(x: 1.00, y: 1.00)
+        ]
+    }
+
+    private static func sharpen(_ input: CIImage, extent: CGRect, intensity: CGFloat) -> CIImage {
+        let longest = max(extent.width, extent.height)
+        let scale = max(0.85, min(2.2, longest / 1900.0))
+        return input.applyingFilter("CIUnsharpMask", parameters: [
+            kCIInputRadiusKey: 1.15 * scale,
+            kCIInputIntensityKey: intensity
+        ])
+    }
+
+    private static func normalizeDocument(_ input: CIImage) -> CIImage {
+        guard let normalizeKernel else { return documentEnhancerFallback(input) }
+
+        let extent = translatedToOrigin(input).extent
+        let illumination = makeIlluminationMap(input)
+        guard let normalized = normalizeKernel.apply(
+            extent: extent,
+            arguments: [input, illumination]
+        ) else {
+            return documentEnhancerFallback(input)
+        }
+        return normalized.cropped(to: extent)
+    }
+
+    private static func makeIlluminationMap(_ input: CIImage) -> CIImage {
+        let extent = translatedToOrigin(input).extent
+        let longest = max(extent.width, extent.height)
+        guard longest > 0 else { return input }
+
+        let analysisScale = min(1.0, 900.0 / longest)
+        let small = translatedToOrigin(
+            input.transformed(by: CGAffineTransform(scaleX: analysisScale, y: analysisScale))
+        )
+        let blurRadius = max(8.0, min(small.extent.width, small.extent.height) * 0.028)
+        let blurred = small
+            .clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
+            .cropped(to: small.extent)
+        let upscale = max(1.0, 1.0 / analysisScale)
+        let enlarged = blurred.transformed(
+            by: CGAffineTransform(scaleX: upscale, y: upscale)
+        )
+        return translatedToOrigin(enlarged).cropped(to: extent)
+    }
+
+    private static func documentEnhancerFallback(_ input: CIImage) -> CIImage {
+        var output = input.applyingFilter("CIDocumentEnhancer", parameters: [
+            kCIInputAmountKey: 0.72
+        ])
+        output = output.applyingFilter("CIHighlightShadowAdjust", parameters: [
+            "inputShadowAmount": 0.42,
+            "inputHighlightAmount": 0.96
+        ])
+        output = output.applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: 1.06,
+            kCIInputContrastKey: 1.08,
+            kCIInputBrightnessKey: 0.01
+        ])
+        return sharpen(output, extent: input.extent, intensity: 0.72)
     }
 
     private static func resize(_ image: CIImage, maxDimension: CGFloat) -> CIImage {
@@ -310,4 +396,3 @@ enum ImageProcessingService {
         }
     }
 }
-
