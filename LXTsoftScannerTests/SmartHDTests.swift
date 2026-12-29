@@ -71,18 +71,31 @@ final class SmartHDTests: XCTestCase {
         XCTAssertGreaterThan(metrics.darkRatio, 0.001, "Dark text pixels must survive enhancement")
     }
 
+    func testRenderKeepsUprightPageUpright() throws {
+        let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
+        let rendered = ImageProcessingService.render(
+            filter: .original,
+            original: source,
+            maxDimension: 1400
+        )
+        let before = recognizedCharacterCount(source)
+        let after = recognizedCharacterCount(rendered)
+        print("RENDER_ORIENTATION before=\(before) after=\(after)")
+        XCTAssertGreaterThan(after, max(40, before / 2), "Rendering must not vertically flip the page")
+    }
+
     func testVerticallyMirroredPageIsDetectedAndCorrected() throws {
         let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
         let base = ImageProcessingService.normalized(source)
-        let ci = try XCTUnwrap(CIImage(image: base))
-        let center = ci.extent.center
-        var transform = CGAffineTransform(translationX: center.x, y: center.y)
-        transform = transform.scaledBy(x: 1, y: -1)
-        transform = transform.translatedBy(x: -center.x, y: -center.y)
-        let flipped = ci.transformed(by: transform)
-        let context = CIContext()
-        let cg = try XCTUnwrap(context.createCGImage(flipped, from: flipped.extent))
-        let mirrored = UIImage(cgImage: cg, scale: 1, orientation: .up)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let mirrored = UIGraphicsImageRenderer(size: base.size, format: format).image { context in
+            context.translateBy(x: 0, y: base.size.height)
+            context.scaleBy(x: 1, y: -1)
+            base.draw(in: CGRect(origin: .zero, size: base.size))
+        }
+        XCTAssertGreaterThan(recognizedCharacterCount(base), 100, "Fixture must be readable")
 
         let orientation = AutoCropService.recommendedPageOrientation(for: mirrored)
         print(String(

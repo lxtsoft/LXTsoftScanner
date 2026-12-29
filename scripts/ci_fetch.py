@@ -89,7 +89,7 @@ def main() -> None:
                 for line in text.splitlines():
                     if any(k in line for k in [
                         "error:", "failed (", "GOLDEN_CASE", "Camera crop edge",
-                        "Real capture worst", "REAL_EDGE", "REAL_EDGE_PROFILE", "ORIENTATION_SCORES", "VERTICAL_MIRROR", "TEST FAILED", "TEST SUCCEEDED",
+                        "Real capture worst", "REAL_EDGE", "REAL_EDGE_PROFILE", "ORIENTATION_SCORES", "VERTICAL_MIRROR", "RENDER_ORIENTATION", "TEST FAILED", "TEST SUCCEEDED",
                         "SmartHD synthetic", "SmartHD high-res", "Watermark removal metrics",
                     ]):
                         print(line[:360])
