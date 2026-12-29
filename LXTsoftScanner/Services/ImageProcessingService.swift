@@ -119,7 +119,7 @@ enum ImageProcessingService {
                 + 0.056 * (1.0 - toeMask)
                 - 0.005
                 + 0.015 * paperIn * (1.0 - paperOut)
-                - 0.055 * sourceLuma * midInk;
+                - 0.008 * sourceLuma * midInk;
             calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
             color = clamp(color + (calibratedLuma - sourceLuma), 0.0, 1.0);
 
@@ -146,13 +146,13 @@ enum ImageProcessingService {
             // section deepens faint print and hairlines flattened by
             // illumination normalization without altering true black ink.
             float calibratedLuma = sourceLuma
-                - 0.43 * sourceLuma
+                - 0.44 * sourceLuma
                     * smoothstep(0.22, 0.60, sourceLuma)
                     * (1.0 - smoothstep(0.970, 0.999, sourceLuma));
             float chromaForDensity = max(color.r, max(color.g, color.b))
                 - min(color.r, min(color.g, color.b));
             float neutralMidtone = 1.0 - smoothstep(0.035, 0.16, chromaForDensity);
-            float extraMidtoneDensity = 0.12 * sourceLuma
+            float extraMidtoneDensity = 0.13 * sourceLuma
                 * smoothstep(0.22, 0.60, sourceLuma)
                 * (1.0 - smoothstep(0.94, 0.995, sourceLuma))
                 * neutralMidtone;
@@ -508,7 +508,7 @@ enum ImageProcessingService {
         let source = paddedForFilter(input)
         let fine = source.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 1.18 * detailScale,
-            kCIInputIntensityKey: 0.88
+            kCIInputIntensityKey: 0.91
         ])
         return fine.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 2.45 * detailScale,
