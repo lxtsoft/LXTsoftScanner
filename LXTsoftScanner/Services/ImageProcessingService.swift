@@ -259,6 +259,11 @@ enum ImageProcessingService {
             return base
         }
         var result = UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+        let whitePaper = page.filter == .smartHD && smartHDProfile == .whiteBackground
+            || page.filter == .grayscale
+            || page.filter == .blackAndWhite
+            || page.filter == .ink
+        result = repairBorder(result, whitePaper: whitePaper)
 
         if includeAnnotations && !page.annotations.isEmpty {
             result = drawAnnotations(page.annotations, on: result)
@@ -277,6 +282,42 @@ enum ImageProcessingService {
     static func makeThumbnail(original: UIImage, maxDimension: CGFloat = 720) -> UIImage {
         let page = ScanPage(imageFileName: "thumbnail", filter: .smartHD)
         return render(page: page, original: original, maxDimension: maxDimension, includeAnnotations: false)
+    }
+
+    // A 1 px transparent/dark seam can appear at the right/bottom edge after
+    // CI sampling and is amplified by Lanczos resize and unsharp masking.
+    // Rebuild a narrow outer frame from clean inner pixels so the final JPEG
+    // has no dark or coloured fringe on any of the four edges.
+    private static func repairBorder(_ image: UIImage, whitePaper: Bool) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let width = cg.width
+        let height = cg.height
+        let margin = 3
+        guard width > margin * 4, height > margin * 4,
+              let inner = cg.cropping(to: CGRect(
+                  x: margin,
+                  y: margin,
+                  width: width - 2 * margin,
+                  height: height - 2 * margin
+              )) else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { _ in
+            guard let ctx = UIGraphicsGetCurrentContext() else { return }
+            if whitePaper {
+                UIColor.white.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            } else {
+                ctx.draw(inner, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            ctx.draw(inner, in: CGRect(
+                x: margin,
+                y: margin,
+                width: width - 2 * margin,
+                height: height - 2 * margin
+            ))
+        }
     }
 
     private static func perspectiveCorrected(_ image: CIImage, quad sourceQuad: CropQuad) -> CIImage {
@@ -300,11 +341,11 @@ enum ImageProcessingService {
             let ciTop = (1 - min(quad.topLeft.y, quad.topRight.y)) * height
             let ciBottom = (1 - max(quad.bottomLeft.y, quad.bottomRight.y)) * height
             let rect = CGRect(
-                x: extent.minX + left,
-                y: extent.minY + ciBottom,
-                width: max(1, right - left),
-                height: max(1, ciTop - ciBottom)
-            )
+                x: extent.minX + left + 1,
+                y: extent.minY + ciBottom + 1,
+                width: max(1, right - left - 2),
+                height: max(1, ciTop - ciBottom - 2)
+            ).integral
             return translatedToOrigin(image.cropped(to: rect))
         }
 
