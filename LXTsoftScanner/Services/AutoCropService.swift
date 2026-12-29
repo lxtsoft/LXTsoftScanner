@@ -96,7 +96,25 @@ enum AutoCropService {
             trim.right = max(trim.right, documentCameraMinimumInset)
         }
 
-        let refined = inset(workingQuad, trim: trim).clamped()
+        var refined = inset(workingQuad, trim: trim).clamped()
+        if purpose == .documentCamera {
+            // Perspective correction can still leave a one-pixel opaque seam
+            // after sampling near the source edge. Measure the corrected result
+            // itself and trim that residual seam without another Vision guess.
+            let edgePage = ScanPage(
+                imageFileName: "edge-analysis",
+                filter: .original,
+                cropQuad: refined
+            )
+            let edgePreview = ImageProcessingService.render(
+                page: edgePage,
+                original: image,
+                maxDimension: 900,
+                includeAnnotations: false
+            )
+            let residualTrim = borderTrimFractions(in: edgePreview)
+            refined = inset(refined, trim: residualTrim).clamped()
+        }
         guard normalizedArea(of: refined) >= 0.07 else { return nil }
         return refined
     }
