@@ -158,15 +158,15 @@ enum ImageProcessingService {
             // rules and paper stains out of this selective correction.
             float redDominance = color.r - max(color.g, color.b);
             float neutralSecondary = 1.0
-                - smoothstep(0.025, 0.125, abs(color.g - color.b));
+                - smoothstep(0.010, 0.090, abs(color.g - color.b));
             float colorLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-            float redInkMask = smoothstep(0.006, 0.070, redDominance)
+            float redInkMask = smoothstep(0.003, 0.055, redDominance)
                 * neutralSecondary
                 * smoothstep(0.080, 0.300, colorLuma)
                 * (1.0 - smoothstep(0.94, 0.995, max(color.r, max(color.g, color.b))));
-            color.r = clamp(color.r + 0.10 * redInkMask, 0.0, 1.0);
-            color.g = clamp(color.g - 0.02 * redInkMask, 0.0, 1.0);
-            color.b = clamp(color.b - 0.02 * redInkMask, 0.0, 1.0);
+            color.r = clamp(color.r + 0.24 * redInkMask, 0.0, 1.0);
+            color.g = clamp(color.g - 0.055 * redInkMask, 0.0, 1.0);
+            color.b = clamp(color.b - 0.055 * redInkMask, 0.0, 1.0);
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
         }
         """)
@@ -186,7 +186,7 @@ enum ImageProcessingService {
             float inkRange = smoothstep(0.075, 0.28, low)
                 * (1.0 - smoothstep(0.94, 0.995, high));
             float weakDetail = 1.0 - smoothstep(0.045, 0.19, abs(detail));
-            float recovery = detail * 0.34 * inkRange * weakDetail;
+            float recovery = detail * 0.80 * inkRange * weakDetail;
             return vec4(clamp(source + vec3(recovery), vec3(0.0), vec3(1.0)), sourcePixel.a);
         }
         """)
