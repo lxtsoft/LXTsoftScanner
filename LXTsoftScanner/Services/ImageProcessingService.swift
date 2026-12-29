@@ -112,11 +112,14 @@ enum ImageProcessingService {
             float paperIn = smoothstep(0.78, 0.82, sourceLuma);
             float paperOut = smoothstep(0.83, 0.85, sourceLuma);
 
+            float midInk = smoothstep(0.42, 0.74, sourceLuma)
+                * (1.0 - smoothstep(0.84, 0.92, sourceLuma));
             float calibratedLuma = sourceLuma
                 + 0.70 * (sourceLuma - 0.828) * curveBump
                 + 0.056 * (1.0 - toeMask)
                 - 0.005
-                + 0.015 * paperIn * (1.0 - paperOut);
+                + 0.015 * paperIn * (1.0 - paperOut)
+                - 0.055 * sourceLuma * midInk;
             calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
             color = clamp(color + (calibratedLuma - sourceLuma), 0.0, 1.0);
 
@@ -143,13 +146,13 @@ enum ImageProcessingService {
             // section deepens faint print and hairlines flattened by
             // illumination normalization without altering true black ink.
             float calibratedLuma = sourceLuma
-                - 0.40 * sourceLuma
+                - 0.43 * sourceLuma
                     * smoothstep(0.22, 0.60, sourceLuma)
                     * (1.0 - smoothstep(0.970, 0.999, sourceLuma));
             float chromaForDensity = max(color.r, max(color.g, color.b))
                 - min(color.r, min(color.g, color.b));
             float neutralMidtone = 1.0 - smoothstep(0.035, 0.16, chromaForDensity);
-            float extraMidtoneDensity = 0.10 * sourceLuma
+            float extraMidtoneDensity = 0.12 * sourceLuma
                 * smoothstep(0.22, 0.60, sourceLuma)
                 * (1.0 - smoothstep(0.94, 0.995, sourceLuma))
                 * neutralMidtone;
@@ -292,7 +295,7 @@ enum ImageProcessingService {
         guard let cg = image.cgImage else { return image }
         let width = cg.width
         let height = cg.height
-        let margin = max(8, Int(round(CGFloat(min(width, height)) * 0.006)))
+        let margin = 8
         guard width > margin * 4, height > margin * 4,
               let inner = cg.cropping(to: CGRect(
                   x: margin,
