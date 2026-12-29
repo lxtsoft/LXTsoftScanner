@@ -91,6 +91,42 @@ enum ImageProcessingService {
         }
         """)
 
+    // Final warm-output calibration fitted against the reference App's exported
+    // warm samples. It is intentionally applied after resize and sharpening:
+    // the reference curve describes the finished scan, not the intermediate
+    // illumination-corrected image. The narrow highlight band restores paper
+    // brightness without lifting dark pencil strokes; the low-luminance chroma
+    // mask preserves red/blue annotations instead of globally oversaturating.
+    private static let warmOutputCalibrationKernel = CIColorKernel(source: """
+        kernel vec4 lxtCalibrateWarmOutput(__sample pixel) {
+            vec3 color = clamp(pixel.rgb, 0.0, 1.0);
+            float sourceLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+
+            float curveBump = exp(-pow((sourceLuma - 0.828) / 0.22, 2.0));
+            float toe = clamp(sourceLuma / 0.11, 0.0, 1.0);
+            float toeMask = toe * toe * (3.0 - 2.0 * toe);
+            float paperIn = smoothstep(0.78, 0.82, sourceLuma);
+            float paperOut = smoothstep(0.83, 0.85, sourceLuma);
+
+            float calibratedLuma = sourceLuma
+                + 0.70 * (sourceLuma - 0.828) * curveBump
+                + 0.056 * (1.0 - toeMask)
+                - 0.005
+                + 0.015 * paperIn * (1.0 - paperOut);
+            calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
+            color = clamp(color + (calibratedLuma - sourceLuma), 0.0, 1.0);
+
+            float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+            float chroma = max(color.r, max(color.g, color.b))
+                - min(color.r, min(color.g, color.b));
+            float colorMask = smoothstep(0.04, 0.29, chroma)
+                * (1.0 - smoothstep(0.74, 0.94, luma));
+            color = vec3(luma) + (color - vec3(luma)) * (1.0 + 2.8 * colorMask);
+
+            return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
+        }
+        """)
+
     static func normalized(_ image: UIImage) -> UIImage {
         let targetSize = image.size
         guard targetSize.width > 0, targetSize.height > 0 else { return image }
@@ -134,6 +170,9 @@ enum ImageProcessingService {
                 allowUpscale: maxDimension >= 1800
             )
             output = smartHDSharpen(output)
+            if case .warmColor = smartHDProfile {
+                output = calibrateWarmOutput(output)
+            }
         } else {
             // Other filters retain the fast preview-first pipeline.
             output = resize(output, maxDimension: maxDimension)
@@ -371,6 +410,18 @@ enum ImageProcessingService {
             return documentEnhancerFallback(input)
         }
         return normalized.cropped(to: extent)
+    }
+
+    private static func calibrateWarmOutput(_ input: CIImage) -> CIImage {
+        guard let warmOutputCalibrationKernel else { return input }
+        let extent = translatedToOrigin(input).extent
+        guard let calibrated = warmOutputCalibrationKernel.apply(
+            extent: extent,
+            arguments: [input]
+        ) else {
+            return input
+        }
+        return calibrated.cropped(to: extent)
     }
 
     private static func normalizeWarmDocument(_ input: CIImage) -> CIImage {
