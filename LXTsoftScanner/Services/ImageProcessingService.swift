@@ -117,7 +117,7 @@ enum ImageProcessingService {
             float calibratedLuma = sourceLuma
                 + 0.70 * (sourceLuma - 0.828) * curveBump
                 + 0.056 * (1.0 - toeMask)
-                - 0.005
+                + 0.004
                 + 0.015 * paperIn * (1.0 - paperOut)
                 - 0.008 * sourceLuma * midInk;
             calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
@@ -508,7 +508,7 @@ enum ImageProcessingService {
         let source = paddedForFilter(input)
         let fine = source.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 1.18 * detailScale,
-            kCIInputIntensityKey: 0.91
+            kCIInputIntensityKey: 0.94
         ])
         return fine.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 2.45 * detailScale,
