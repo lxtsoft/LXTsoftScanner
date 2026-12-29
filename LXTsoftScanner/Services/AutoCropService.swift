@@ -61,22 +61,16 @@ enum AutoCropService {
     }
 
     static func autoCropQuad(in image: UIImage, purpose: AutoCropPurpose) -> CropQuad? {
-        let detected = detectQuad(in: image)
-        let detectedArea = detected.map { normalizedArea(of: $0) } ?? 0
         let workingQuad: CropQuad
 
         if purpose == .documentCamera {
-            // VNDocumentCamera normally supplies a rectified page. Trust a
-            // detected boundary only when it covers most of the frame; otherwise
-            // analyse the full capture so residual camera borders are still
-            // measured and removed instead of being preserved as page content.
-            if let detected, detectedArea >= 0.78 {
-                workingQuad = detected
-            } else {
-                workingQuad = .full
-            }
+            // VNDocumentCamera has already rectified the page. A second Vision
+            // rectangle can lock onto an inner text box and create black corner
+            // triangles, so measure and trim the actual capture edges instead.
+            workingQuad = .full
         } else {
-            guard let detected, detectedArea >= 0.10 else { return nil }
+            guard let detected = detectQuad(in: image),
+                  normalizedArea(of: detected) >= 0.10 else { return nil }
             workingQuad = detected
         }
 
