@@ -41,11 +41,15 @@ enum ImageProcessingService {
             float low = min(color.r, min(color.g, color.b));
             float chroma = high - low;
 
-            // Preserve colored pen strokes, but neutralize bright paper stains.
+            // Preserve coloured pen strokes. High-luminance paper-stain
+            // neutralization must not match bright red ink: the old mask
+            // removed up to 52% of its colour and made annotations disappear.
             color = vec3(luminance, luminance, luminance)
                 + (color - vec3(luminance, luminance, luminance)) * 1.16;
-            float brightStain = smoothstep(0.025, 0.16, chroma) * smoothstep(0.72, 0.96, luminance);
-            color = mix(color, vec3(luminance), brightStain * 0.52);
+            float faintPaperStain = smoothstep(0.018, 0.075, chroma)
+                * (1.0 - smoothstep(0.12, 0.24, chroma))
+                * smoothstep(0.84, 0.98, luminance);
+            color = mix(color, vec3(luminance), faintPaperStain * 0.28);
 
             // Match the clean scanning style of the reference: only bright,
             // nearly-neutral paper is clipped to white. Gray rules, pencil and
@@ -127,6 +131,31 @@ enum ImageProcessingService {
         }
         """)
 
+    // Final white-background calibration fitted against the reference App's
+    // finished exports. It restores mid-tone density for table rules and small
+    // print while leaving paper at white and keeping chroma on annotations.
+    private static let whiteOutputCalibrationKernel = CIColorKernel(source: """
+        kernel vec4 lxtCalibrateWhiteOutput(__sample pixel) {
+            vec3 color = clamp(pixel.rgb, 0.0, 1.0);
+            float sourceLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+
+            // The shoulder protects bright paper exactly at white. The middle
+            // section deepens faint print and hairlines flattened by
+            // illumination normalization without altering true black ink.
+            float calibratedLuma = sourceLuma
+                - 0.20 * sourceLuma
+                    * smoothstep(0.22, 0.60, sourceLuma)
+                    * (1.0 - smoothstep(0.970, 0.999, sourceLuma));
+            calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
+
+            float colorMask = smoothstep(0.025, 0.18, sourceLuma)
+                * (1.0 - smoothstep(0.70, 0.92, sourceLuma));
+            color = vec3(calibratedLuma)
+                + (color - vec3(sourceLuma)) * (1.0 + 3.0 * colorMask);
+            return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
+        }
+        """)
+
     static func normalized(_ image: UIImage) -> UIImage {
         let targetSize = image.size
         guard targetSize.width > 0, targetSize.height > 0 else { return image }
@@ -170,8 +199,11 @@ enum ImageProcessingService {
                 allowUpscale: maxDimension >= 1800
             )
             output = smartHDSharpen(output)
-            if case .warmColor = smartHDProfile {
+            switch smartHDProfile {
+            case .warmColor:
                 output = calibrateWarmOutput(output)
+            case .whiteBackground:
+                output = calibrateWhiteOutput(output)
             }
         } else {
             // Other filters retain the fast preview-first pipeline.
@@ -416,6 +448,18 @@ enum ImageProcessingService {
         guard let warmOutputCalibrationKernel else { return input }
         let extent = translatedToOrigin(input).extent
         guard let calibrated = warmOutputCalibrationKernel.apply(
+            extent: extent,
+            arguments: [input]
+        ) else {
+            return input
+        }
+        return calibrated.cropped(to: extent)
+    }
+
+    private static func calibrateWhiteOutput(_ input: CIImage) -> CIImage {
+        guard let whiteOutputCalibrationKernel else { return input }
+        let extent = translatedToOrigin(input).extent
+        guard let calibrated = whiteOutputCalibrationKernel.apply(
             extent: extent,
             arguments: [input]
         ) else {
