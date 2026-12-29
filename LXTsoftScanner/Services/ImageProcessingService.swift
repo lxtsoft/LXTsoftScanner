@@ -285,6 +285,29 @@ enum ImageProcessingService {
         let width = extent.width
         let height = extent.height
 
+        // VNDocumentCamera and Vision rectangle detection on rectified pages
+        // produce axis-aligned quads. CIPerspectiveCorrection adds a dark
+        // reconstruction band along the left/bottom edges even for these
+        // rectangular quads, so crop them directly with zero resampling.
+        let axisAligned =
+            abs(quad.topLeft.y - quad.topRight.y) <= 0.002 &&
+            abs(quad.bottomLeft.y - quad.bottomRight.y) <= 0.002 &&
+            abs(quad.topLeft.x - quad.bottomLeft.x) <= 0.002 &&
+            abs(quad.topRight.x - quad.bottomRight.x) <= 0.002
+        if axisAligned {
+            let left = min(quad.topLeft.x, quad.bottomLeft.x) * width
+            let right = max(quad.topRight.x, quad.bottomRight.x) * width
+            let ciTop = (1 - min(quad.topLeft.y, quad.topRight.y)) * height
+            let ciBottom = (1 - max(quad.bottomLeft.y, quad.bottomRight.y)) * height
+            let rect = CGRect(
+                x: extent.minX + left,
+                y: extent.minY + ciBottom,
+                width: max(1, right - left),
+                height: max(1, ciTop - ciBottom)
+            )
+            return translatedToOrigin(image.cropped(to: rect))
+        }
+
         func point(_ normalized: CGPoint) -> CGPoint {
             CGPoint(
                 x: extent.minX + normalized.x * width,
