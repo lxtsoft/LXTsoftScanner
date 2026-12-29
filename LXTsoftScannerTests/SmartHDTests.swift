@@ -135,6 +135,8 @@ final class SmartHDTests: XCTestCase {
         }
     }
 
+    // Color enhancement uses the same illumination normalization as Smart HD,
+    // so it is exercised through the real auto-crop pipeline before edge checks.
     func testColorFilterPreservesWarmPaperWithCleanEdges() throws {
         let source = try loadImage(named: "real_06_notes.jpg", subdirectory: "Fixtures")
         let quad = try XCTUnwrap(
