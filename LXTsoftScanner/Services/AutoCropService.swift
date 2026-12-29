@@ -8,8 +8,8 @@ enum AutoCropPurpose {
 }
 
 enum AutoCropService {
-    private static let documentCameraMinimumInset: CGFloat = 0.0160
-    private static let borderDetectionSafetyInset: CGFloat = 0.0060
+    private static let documentCameraMinimumInset: CGFloat = 0.0080
+    private static let borderDetectionSafetyInset: CGFloat = 0.0025
 
     struct PageOrientation {
         var rotationQuarterTurns: Int = 0
@@ -118,7 +118,14 @@ enum AutoCropService {
                 maxDimension: 900,
                 includeAnnotations: false
             )
-            let residualTrim = borderTrimFractions(in: edgePreview, safetyInset: 0)
+            // Only a sub-percent dark sampling seam can remain here. A wide
+            // second trim cuts into handwriting and table rows near the paper
+            // edge, so cap this pass strictly at 0.4%.
+            let residualTrim = borderTrimFractions(
+                in: edgePreview,
+                safetyInset: 0,
+                limit: 0.0040
+            )
             refined = inset(refined, trim: residualTrim).clamped()
         }
         guard normalizedArea(of: refined) >= 0.07 else { return nil }
@@ -199,13 +206,12 @@ enum AutoCropService {
 
         func choose(_ scores: [(turns: Int, flipVertical: Bool, score: Double, observations: Int)]) -> PageOrientation {
             let baseline = scores.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
-            // A pure 180-degree rotation is excluded: dense tables and repeated
-            // numeric columns make upside-down OCR scores deceptively close to
-            // the upright baseline. Mirrored candidates are safe because
-            // mirrored CJK text is not readable by the recognizer.
-            let eligible = scores.filter { !($0.flipVertical == false && $0.turns == 2) }
-            guard let best = eligible.max(by: { $0.score < $1.score }),
+            // All eight D4 orientations are eligible, including pure 180-degree
+            // rotation: VNDocumentCamera returns 180-degree pages in real
+            // captures, and excluding that candidate made them uncorrectable.
+            guard let best = scores.max(by: { $0.score < $1.score }),
                   best.observations >= 1,
+                  !(best.turns == 0 && !best.flipVertical),
                   best.score > baseline + 1.10,
                   best.score > max(1.50, baseline * 1.18) else {
                 return PageOrientation()
@@ -220,10 +226,11 @@ enum AutoCropService {
         var decision = choose(candidates)
         // Handwriting yields weak fast-recognition scores; re-evaluate all
         // eight candidates with the accurate recognizer before accepting a
-        // no-change decision or a marginal winner.
+        // no-change decision, a marginal winner, or a 180-degree decision.
         let baseline = candidates.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
         let bestScore = candidates.map(\.score).max() ?? 0
-        if decision.score < 18 || bestScore < baseline * 1.45 {
+        let needsHalfTurnReview = decision.rotationQuarterTurns == 2 && !decision.flipVertical
+        if decision.score < 30 || bestScore < baseline * 1.50 || needsHalfTurnReview {
             candidates = evaluate(true)
             #if DEBUG
             print("ORIENTATION_ACCURATE " + candidates.map {
@@ -331,10 +338,14 @@ enum AutoCropService {
                 let ratio = Double(box.width / max(box.height, 0.001))
                 return total + Double(observation.confidence) * min(max(ratio, 0.0), 3.0)
             }
+            // Recognized alphanumeric/CJK characters are the strongest signal
+            // distinguishing upright text from rotated or mirrored text. Line
+            // aspect ratio is orientation-agnostic for 180-degree pages, so it
+            // receives a lower weight than character readability.
             let score = confidence
                 + Double(min(observations.count, 40)) * 0.20
-                + Double(min(meaningfulCharacters, 600)) * 0.008
-                + horizontalShapeScore * 0.45
+                + Double(min(meaningfulCharacters, 600)) * 0.020
+                + horizontalShapeScore * 0.25
             return (score, observations.count)
         } catch {
             return (0, 0)
@@ -362,7 +373,8 @@ enum AutoCropService {
 
     private static func borderTrimFractions(
         in image: UIImage,
-        safetyInset: CGFloat = borderDetectionSafetyInset
+        safetyInset: CGFloat = borderDetectionSafetyInset,
+        limit: CGFloat = 0.0360
     ) -> BorderTrim {
         let maxDimension: CGFloat = 520
         let longest = max(image.size.width, image.size.height)
@@ -454,10 +466,6 @@ enum AutoCropService {
 
         func trimForSide(_ side: Int) -> CGFloat {
             let step: CGFloat = 0.0025
-            // A wide trim limit can eat printed lines or handwriting near the
-            // page edge. Camera fringes are confined to the first few pixels,
-            // so cap the adaptive trim and rely on the fixed safety inset.
-            let limit: CGFloat = 0.0360
             let edgeScore = paperFraction(side: side, fraction: 0)
             if edgeScore >= 0.90 { return safetyInset }
 

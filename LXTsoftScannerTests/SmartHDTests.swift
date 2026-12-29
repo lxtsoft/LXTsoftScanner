@@ -91,6 +91,50 @@ final class SmartHDTests: XCTestCase {
         }
     }
 
+    func testEightOrientationMatrixOnTableAndHandwriting() throws {
+        let tableCases: [(file: String, turns: Int, flip: Bool)] = [
+            ("orient_table_r0.jpg", 0, false),
+            ("orient_table_r90.jpg", 3, false),
+            ("orient_table_r180.jpg", 2, false),
+            ("orient_table_r270.jpg", 1, false),
+            ("orient_table_v_r0.jpg", 0, true),
+            ("orient_table_v_r90.jpg", 3, true),
+            ("orient_table_v_r180.jpg", 2, true),
+            ("orient_table_v_r270.jpg", 1, true)
+        ]
+        let noteCases: [(file: String, turns: Int, flip: Bool)] = [
+            ("orient_notes_r180.jpg", 2, false),
+            ("orient_notes_v_r0.jpg", 0, true),
+            ("orient_notes_v_r180.jpg", 2, true),
+            ("real_handwritten_rot180_output.jpg", 2, false)
+        ]
+        for (prefix, cases) in [("TABLE", tableCases), ("NOTES", noteCases)] {
+            for sample in cases {
+                let image = try loadImage(named: sample.file, subdirectory: "Fixtures")
+                let orientation = AutoCropService.recommendedPageOrientation(for: image)
+                print(String(
+                    format: "ORIENT_MATRIX %@ id=%@ turns=%d flipV=%d score=%.2f expect=%d/%d",
+                    prefix, sample.file,
+                    orientation.rotationQuarterTurns,
+                    orientation.flipVertical ? 1 : 0,
+                    orientation.score,
+                    sample.turns,
+                    sample.flip ? 1 : 0
+                ))
+                XCTAssertEqual(
+                    orientation.rotationQuarterTurns,
+                    sample.turns,
+                    "\(sample.file): rotation quarter turns"
+                )
+                XCTAssertEqual(
+                    orientation.flipVertical,
+                    sample.flip,
+                    "\(sample.file): vertical flip"
+                )
+            }
+        }
+    }
+
     func testRenderKeepsUprightPageUpright() throws {
         let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
         let base = ImageProcessingService.normalized(source)
