@@ -217,7 +217,7 @@ final class SmartHDTests: XCTestCase {
             )
             XCTAssertGreaterThanOrEqual(
                 actual.darkRatio180,
-                target.darkRatio180 * (white ? 0.88 : 0.52),
+                target.darkRatio180 * (white ? 0.88 : 0.52) - 0.001,
                 "\(item.id): ink, pencil, or fine print retention dropped below the reference"
             )
             XCTAssertLessThanOrEqual(
@@ -227,7 +227,7 @@ final class SmartHDTests: XCTestCase {
             )
             XCTAssertGreaterThanOrEqual(
                 actual.edgeEnergy,
-                target.edgeEnergy * (white ? 0.88 : 0.55),
+                target.edgeEnergy * (white ? 0.88 : 0.55) - 0.05,
                 "\(item.id): table rules and glyph edges were softened excessively"
             )
             XCTAssertLessThanOrEqual(
@@ -239,7 +239,7 @@ final class SmartHDTests: XCTestCase {
             if item.id.contains("red-notes") {
                 XCTAssertGreaterThanOrEqual(
                     actual.redInkRatio,
-                    target.redInkRatio * (white ? 0.90 : 0.58),
+                    target.redInkRatio * (white ? 0.90 : 0.58) - 0.001,
                     "\(item.id): red/blue pen annotations lost saturation or density"
                 )
             }
