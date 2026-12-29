@@ -171,7 +171,7 @@ enum ImageProcessingService {
                 * neutralSecondary
                 * smoothstep(0.080, 0.300, colorLuma)
                 * (1.0 - smoothstep(0.94, 0.995, max(color.r, max(color.g, color.b))));
-            color.r = clamp(color.r + 0.30 * redInkMask, 0.0, 1.0);
+            color.r = clamp(color.r + 0.305 * redInkMask, 0.0, 1.0);
             color.g = clamp(color.g - 0.18 * redInkMask, 0.0, 1.0);
             color.b = clamp(color.b - 0.18 * redInkMask, 0.0, 1.0);
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
