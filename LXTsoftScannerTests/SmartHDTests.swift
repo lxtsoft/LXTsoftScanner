@@ -91,8 +91,9 @@ final class SmartHDTests: XCTestCase {
         format.scale = 1
         format.opaque = true
         let mirrored = UIGraphicsImageRenderer(size: base.size, format: format).image { context in
-            context.translateBy(x: 0, y: base.size.height)
-            context.scaleBy(x: 1, y: -1)
+            guard let cg = context.cgContext else { return }
+            cg.translateBy(x: 0, y: base.size.height)
+            cg.scaleBy(x: 1, y: -1)
             base.draw(in: CGRect(origin: .zero, size: base.size))
         }
         XCTAssertGreaterThan(recognizedCharacterCount(base), 100, "Fixture must be readable")
