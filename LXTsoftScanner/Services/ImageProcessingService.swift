@@ -292,8 +292,17 @@ enum ImageProcessingService {
             )
         }
 
+        // CIPerspectiveCorrection samples with a reconstruction kernel whose
+        // footprint can reach past the source extent along all four edges.
+        // Those out-of-bounds samples are transparent black and become a dark
+        // seam after Smart HD contrast and sharpening. Pad the source with edge
+        // replication before sampling so every tap remains inside valid pixels.
+        let padded = image
+            .clampedToExtent()
+            .cropped(to: extent.insetBy(dx: -6, dy: -6))
+
         let filter = CIFilter.perspectiveCorrection()
-        filter.inputImage = image
+        filter.inputImage = padded
         filter.topLeft = point(quad.topLeft)
         filter.topRight = point(quad.topRight)
         filter.bottomLeft = point(quad.bottomLeft)

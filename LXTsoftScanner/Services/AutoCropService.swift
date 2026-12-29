@@ -325,10 +325,12 @@ enum AutoCropService {
             return documentCameraMinimumInset
         }
 
+        // paperFraction uses top-left image coordinates: side 0 scans from the
+        // top edge inward and side 2 scans from the bottom edge inward.
         return BorderTrim(
-            top: trimForSide(2),
+            top: trimForSide(0),
             left: trimForSide(3),
-            bottom: trimForSide(0),
+            bottom: trimForSide(2),
             right: trimForSide(1)
         )
     }
