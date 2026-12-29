@@ -292,23 +292,38 @@ enum ImageProcessingService {
             )
         }
 
-        // CIPerspectiveCorrection samples with a reconstruction kernel whose
-        // footprint can reach past the source extent along all four edges.
-        // Those out-of-bounds samples are transparent black and become a dark
-        // seam after Smart HD contrast and sharpening. Pad the source with edge
-        // replication before sampling so every tap remains inside valid pixels.
-        let padded = image
-            .clampedToExtent()
-            .cropped(to: extent.insetBy(dx: -6, dy: -6))
+        // CIPerspectiveCorrection's reconstruction kernel can read just outside
+        // the quad along the left/bottom edges, where out-of-extent taps return
+        // transparent black. That produces a constant dark band (~1.5% wide)
+        // which Smart HD contrast and sharpening amplify. Composite the source
+        // over a clean paper-white canvas larger than the source so boundary
+        // taps sample white instead of transparent black.
+        let pad = max(24.0, round(min(width, height) * 0.025))
+        let canvasExtent = extent.insetBy(dx: -pad, dy: -pad)
+        let paper = CIImage(color: CIColor(red: 0.985, green: 0.985, blue: 0.985))
+            .cropped(to: canvasExtent)
+        let canvas = image.composited(over: paper)
 
+        let topLeft = point(quad.topLeft)
+        let topRight = point(quad.topRight)
+        let bottomLeft = point(quad.bottomLeft)
+        let bottomRight = point(quad.bottomRight)
         let filter = CIFilter.perspectiveCorrection()
-        filter.inputImage = padded
-        filter.topLeft = point(quad.topLeft)
-        filter.topRight = point(quad.topRight)
-        filter.bottomLeft = point(quad.bottomLeft)
-        filter.bottomRight = point(quad.bottomRight)
+        filter.inputImage = canvas
+        filter.topLeft = topLeft
+        filter.topRight = topRight
+        filter.bottomLeft = bottomLeft
+        filter.bottomRight = bottomRight
         guard let output = filter.outputImage else { return image }
-        return translatedToOrigin(output)
+        let outputWidth = round(max(
+            hypot(topRight.x - topLeft.x, topRight.y - topLeft.y),
+            hypot(bottomRight.x - bottomLeft.x, bottomRight.y - bottomLeft.y)
+        ))
+        let outputHeight = round(max(
+            hypot(bottomLeft.x - topLeft.x, bottomLeft.y - topLeft.y),
+            hypot(bottomRight.x - topRight.x, bottomRight.y - topRight.y)
+        ))
+        return translatedToOrigin(output).cropped(to: CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight))
     }
 
     private static func rotate(_ image: CIImage, quarterTurns: Int) -> CIImage {
