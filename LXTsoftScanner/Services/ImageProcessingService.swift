@@ -559,18 +559,35 @@ enum ImageProcessingService {
             input.transformed(by: CGAffineTransform(scaleX: analysisScale, y: analysisScale))
         )
 
+        // Camera captures can retain a one-pixel dark/coloured seam after
+        // perspective correction. If that seam reaches the illumination map,
+        // morphology and the large blur make it bleed inward as a dark frame.
+        // Exclude the outside 2.5% from the paper estimate, then extend the
+        // clean inner estimate back across the full analysis extent. This only
+        // changes the correction map; source pixels and edge handwriting remain.
+        let insetRect = small.extent.insetBy(
+            dx: small.extent.width * 0.025,
+            dy: small.extent.height * 0.025
+        )
+        let inner = translatedToOrigin(small.cropped(to: insetRect))
+        let stretched = inner
+            .transformed(by: CGAffineTransform(
+                scaleX: small.extent.width / max(1, inner.extent.width),
+                y: small.extent.height / max(1, inner.extent.height)
+            ))
+            .cropped(to: small.extent)
+
         // A maximum morphology pass removes thin letters and table rules before
         // estimating paper brightness. Dense text must not darken its own local
         // paper estimate, otherwise normalization erases the very detail we need.
         let paperSource: CIImage
         if let maximum = CIFilter(name: "CIMorphologyMaximum") {
-            maximum.setValue(small, forKey: kCIInputImageKey)
+            maximum.setValue(stretched, forKey: kCIInputImageKey)
             maximum.setValue(6.0, forKey: kCIInputRadiusKey)
-            paperSource = maximum.outputImage?.cropped(to: small.extent) ?? small
+            paperSource = maximum.outputImage?.cropped(to: small.extent) ?? stretched
         } else {
-            paperSource = small
+            paperSource = stretched
         }
-
         let blurRatio: CGFloat = CIFilter(name: "CIMorphologyMaximum") == nil ? 0.065 : 0.045
         let blurRadius = max(8.0, max(small.extent.width, small.extent.height) * blurRatio)
         let blurred = paperSource
