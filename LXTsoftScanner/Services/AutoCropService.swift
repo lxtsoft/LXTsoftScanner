@@ -8,7 +8,8 @@ enum AutoCropPurpose {
 }
 
 enum AutoCropService {
-    private static let documentCameraMinimumInset: CGFloat = 0.0065
+    private static let documentCameraMinimumInset: CGFloat = 0.0070
+    private static let borderDetectionSafetyInset: CGFloat = 0.0060
 
     private struct BorderTrim {
         var top: CGFloat = 0
@@ -242,13 +243,19 @@ enum AutoCropService {
         guard rendered else { return BorderTrim() }
 
         func paperFraction(side: Int, fraction: CGFloat) -> CGFloat {
-            let sampleCount = 121
-            let band = max(1, Int(CGFloat(min(width, height)) * 0.0025))
-            var paperSamples = 0
-            var totalSamples = 0
+            let sampleCount = 97
+            let band = max(2, Int(CGFloat(min(width, height)) * 0.0035))
+            var cleanBands = 0
 
             for sample in 0..<sampleCount {
-                let along = 0.16 + 0.68 * CGFloat(sample) / CGFloat(sampleCount - 1)
+                // Include the corners. Narrow coloured stripes often appear only
+                // near one end of an edge, so centre-only sampling hides them.
+                let along = 0.03 + 0.94 * CGFloat(sample) / CGFloat(sampleCount - 1)
+                var lumas = [CGFloat]()
+                var chromas = [CGFloat]()
+                lumas.reserveCapacity(band)
+                chromas.reserveCapacity(band)
+
                 for offset in 0..<band {
                     let x: Int
                     let y: Int
@@ -270,31 +277,37 @@ enum AutoCropService {
                     let red = CGFloat(pixels[index]) / 255
                     let green = CGFloat(pixels[index + 1]) / 255
                     let blue = CGFloat(pixels[index + 2]) / 255
-                    let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-                    let chroma = max(red, max(green, blue)) - min(red, min(green, blue))
-                    if luma >= 0.58 && chroma <= 0.20 {
-                        paperSamples += 1
-                    }
-                    totalSamples += 1
+                    lumas.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+                    chromas.append(max(red, max(green, blue)) - min(red, min(green, blue)))
+                }
+
+                // Use the weak tail of each short band. A mean lets a broad
+                // brownish paper tint hide the very dark/cyan first pixels.
+                lumas.sort()
+                chromas.sort()
+                let lowLuma = lumas[max(0, Int(CGFloat(lumas.count) * 0.10))]
+                let highChroma = chromas[min(chromas.count - 1, Int(CGFloat(chromas.count) * 0.90))]
+                if lowLuma >= 0.74 && highChroma <= 0.115 {
+                    cleanBands += 1
                 }
             }
-            return totalSamples > 0 ? CGFloat(paperSamples) / CGFloat(totalSamples) : 0
+            return CGFloat(cleanBands) / CGFloat(sampleCount)
         }
 
         func trimForSide(_ side: Int) -> CGFloat {
             let step: CGFloat = 0.0025
-            let limit: CGFloat = 0.0600
+            let limit: CGFloat = 0.0800
             let edgeScore = paperFraction(side: side, fraction: 0)
-            if edgeScore >= 0.82 { return 0 }
+            if edgeScore >= 0.90 { return borderDetectionSafetyInset }
 
             var fraction: CGFloat = step
             while fraction <= limit {
-                if paperFraction(side: side, fraction: fraction) >= 0.86 {
-                    return fraction
+                if paperFraction(side: side, fraction: fraction) >= 0.90 {
+                    return fraction + borderDetectionSafetyInset
                 }
                 fraction += step
             }
-            return 0
+            return documentCameraMinimumInset
         }
 
         return BorderTrim(

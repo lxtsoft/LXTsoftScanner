@@ -329,6 +329,21 @@ final class SmartHDTests: XCTestCase {
         attach(output, name: "camera-crop-fallback.jpg")
     }
 
+    func testRealDocumentCameraCaptureHasNoDarkOrColoredFringe() throws {
+        let source = try loadImage(named: "camera_border_real.jpg", subdirectory: "GoldenSmartHD")
+        let quad = try XCTUnwrap(
+            AutoCropService.autoCropQuad(in: source, purpose: .documentCamera),
+            "The real camera capture must produce a cleaned crop"
+        )
+        let corrected = AutoCropService.correctedImage(source, quad: quad)
+        let output = ImageProcessingService.render(filter: .smartHD, original: corrected, maxDimension: 1600)
+        let edge = edgeWorstColorMetrics(output)
+        print(String(format: "Real capture worst edge luma=%.3f chroma=%.3f", edge.luma, edge.chroma))
+        XCTAssertGreaterThan(edge.luma, 0.72, "Dark camera fringe remains on the real capture")
+        XCTAssertLessThan(edge.chroma, 0.14, "Colored camera fringe remains on the real capture")
+        attach(output, name: "camera-border-real-build8.jpg")
+    }
+
     func testWatermarkRemovalReconstructsBrushedBand() throws {
         let size = CGSize(width: 220, height: 150)
         let format = UIGraphicsImageRendererFormat.default()
@@ -420,6 +435,65 @@ final class SmartHDTests: XCTestCase {
         }
         guard count > 0 else { return (0, 1) }
         return (lumaTotal / CGFloat(count), chromaTotal / CGFloat(count))
+    }
+
+    private func edgeWorstColorMetrics(_ image: UIImage) -> (luma: CGFloat, chroma: CGFloat) {
+        let maxDimension: CGFloat = 520
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxDimension ? maxDimension / longest : 1
+        let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let sample = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgImage = sample.cgImage else { return (0, 1) }
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+
+        let band = max(2, Int(CGFloat(min(width, height)) * 0.008))
+        var lumas = [CGFloat]()
+        var chromas = [CGFloat]()
+        for sampleIndex in 0..<97 {
+            let along = 0.03 + 0.94 * CGFloat(sampleIndex) / 96.0
+            for offset in 0..<band {
+                let positions = [
+                    (Int(along * CGFloat(width - 1)), min(height - 1, offset)),
+                    (Int(along * CGFloat(width - 1)), max(0, height - 1 - offset)),
+                    (min(width - 1, offset), Int(along * CGFloat(height - 1))),
+                    (max(0, width - 1 - offset), Int(along * CGFloat(height - 1)))
+                ]
+                for (x, y) in positions {
+                    let index = (y * width + x) * 4
+                    let red = CGFloat(pixels[index]) / 255
+                    let green = CGFloat(pixels[index + 1]) / 255
+                    let blue = CGFloat(pixels[index + 2]) / 255
+                    lumas.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+                    chromas.append(max(red, max(green, blue)) - min(red, min(green, blue)))
+                }
+            }
+        }
+        lumas.sort()
+        chromas.sort()
+        guard !lumas.isEmpty else { return (0, 1) }
+        return (
+            lumas[max(0, Int(CGFloat(lumas.count) * 0.10))],
+            chromas[min(chromas.count - 1, Int(CGFloat(chromas.count) * 0.90))]
+        )
     }
 
     private func loadImage(named name: String, subdirectory: String) throws -> UIImage {
