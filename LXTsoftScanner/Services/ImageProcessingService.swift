@@ -241,8 +241,13 @@ enum ImageProcessingService {
         // Smart HD first neutralizes illumination at native crop resolution,
         // then performs a Lanczos-style enlargement and detail sharpening. This
         // preserves fine table rules better than enlarging a mostly-white image.
-        if page.filter == .smartHD {
-            output = smartHDBase(output, profile: smartHDProfile)
+        // Smart HD (white background) and Color (warm paper preserving) share
+        // the same illumination normalization, Lanczos enlargement and detail
+        // sharpening. Color uses the warm profile so handwriting and red/blue
+        // annotations keep the original paper tone instead of being bleached.
+        if page.filter == .smartHD || page.filter == .color {
+            let profile: SmartHDProfile = page.filter == .color ? .warmColor : smartHDProfile
+            output = smartHDBase(output, profile: profile)
             output = resize(
                 output,
                 maxDimension: maxDimension,
@@ -250,7 +255,7 @@ enum ImageProcessingService {
                 useLanczos: true
             )
             output = smartHDSharpen(output)
-            switch smartHDProfile {
+            switch profile {
             case .warmColor:
                 output = calibrateWarmOutput(output)
             case .whiteBackground:

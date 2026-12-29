@@ -135,6 +135,22 @@ final class SmartHDTests: XCTestCase {
         }
     }
 
+    func testColorFilterPreservesWarmPaperWithCleanEdges() throws {
+        let source = try loadImage(named: "real_06_notes.jpg", subdirectory: "Fixtures")
+        let output = ImageProcessingService.render(filter: .color, original: source, maxDimension: 1600)
+        let metrics = try ImageMetrics(image: output)
+        let edge = edgeColorMetrics(output)
+        print(String(
+            format: "COLOR_FILTER mean=%.2f paperChroma=%.2f yellow=%.2f edgeLuma=%.3f edgeChroma=%.3f",
+            metrics.mean, metrics.paperChroma, metrics.paperYellowBias, edge.luma, edge.chroma
+        ))
+        XCTAssertGreaterThan(metrics.paperChroma, 8.0, "Color filter must retain warm paper tone")
+        XCTAssertGreaterThan(metrics.paperYellowBias, 7.0, "Color filter must not bleach paper to white")
+        XCTAssertGreaterThan(edge.luma, 0.72, "Color filter must keep clean edges")
+        XCTAssertLessThan(edge.chroma, 0.16, "Color filter must not leave colored fringes")
+        attach(output, name: "color-preserved-paper.jpg")
+    }
+
     func testRenderKeepsUprightPageUpright() throws {
         let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
         let base = ImageProcessingService.normalized(source)
