@@ -8,8 +8,8 @@ enum AutoCropPurpose {
 }
 
 enum AutoCropService {
-    private static let documentCameraMinimumInset: CGFloat = 0.0080
-    private static let borderDetectionSafetyInset: CGFloat = 0.0025
+    private static let documentCameraMinimumInset: CGFloat = 0.0160
+    private static let borderDetectionSafetyInset: CGFloat = 0.0060
 
     struct PageOrientation {
         var rotationQuarterTurns: Int = 0
@@ -190,16 +190,22 @@ enum AutoCropService {
             }
         }
 
-        func evaluate(_ accurate: Bool) -> [(turns: Int, flipVertical: Bool, score: Double, observations: Int)] {
+        func evaluate(_ accurate: Bool) -> [(turns: Int, flipVertical: Bool, evidence: OrientationEvidence)] {
             candidateImages.map { candidate in
-                let result = textOrientationScore(candidate.cg, orientation: .up, accurate: accurate)
-                return (candidate.turns, candidate.flipVertical, result.score, result.observations)
+                let evidence = textOrientationScore(candidate.cg, orientation: .up, accurate: accurate)
+                return (candidate.turns, candidate.flipVertical, evidence)
             }
         }
 
+        func projected(_ rows: [(turns: Int, flipVertical: Bool, evidence: OrientationEvidence)])
+            -> [(turns: Int, flipVertical: Bool, score: Double, observations: Int)] {
+            rows.map { ($0.turns, $0.flipVertical, $0.evidence.score, $0.evidence.observations) }
+        }
+
         var candidates = evaluate(false)
+        let fastEvidence = candidates
         #if DEBUG
-        print("ORIENTATION_SCORES " + candidates.map {
+        print("ORIENTATION_SCORES " + projected(candidates).map {
             "turns=\($0.turns) flipV=\($0.flipVertical) obs=\($0.observations) score=\($0.score)"
         }.joined(separator: " | "))
         #endif
@@ -223,21 +229,54 @@ enum AutoCropService {
             )
         }
 
-        var decision = choose(candidates)
+        var decision = choose(projected(candidates))
         // Handwriting yields weak fast-recognition scores; re-evaluate all
         // eight candidates with the accurate recognizer before accepting a
         // no-change decision, a marginal winner, or a 180-degree decision.
-        let baseline = candidates.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
-        let bestScore = candidates.map(\.score).max() ?? 0
+        let fastProjection = projected(candidates)
+        let baseline = fastProjection.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
+        let bestScore = fastProjection.map(\.score).max() ?? 0
         let needsHalfTurnReview = decision.rotationQuarterTurns == 2 && !decision.flipVertical
         if decision.score < 30 || bestScore < baseline * 1.50 || needsHalfTurnReview {
             candidates = evaluate(true)
+            let accurateProjection = projected(candidates)
             #if DEBUG
-            print("ORIENTATION_ACCURATE " + candidates.map {
+            print("ORIENTATION_ACCURATE " + accurateProjection.map {
                 "turns=\($0.turns) flipV=\($0.flipVertical) obs=\($0.observations) score=\($0.score)"
             }.joined(separator: " | "))
+            print("ORIENT_FEATURES " + candidates
+                .filter { !$0.flipVertical || $0.turns == 0 }
+                .map { row in
+                    String(format: "t=%d f=%d s=%.1f o=%d a=%.3f cjk=%d",
+                           row.turns, row.flipVertical ? 1 : 0,
+                           row.evidence.score, row.evidence.observations,
+                           row.evidence.alignment, row.evidence.commonCJK)
+                }
+                .joined(separator: " | "))
             #endif
-            decision = choose(candidates)
+            decision = choose(accurateProjection)
+            // Vision OCR is nearly invariant under 180-degree rotation for
+            // numeric tables and faint handwriting. Resolve that ambiguity
+            // with three independent orientation cues: common CJK character
+            // hits, left/right line-alignment asymmetry, and fast-pass
+            // observation gain.
+            if decision.rotationQuarterTurns == 0 && !decision.flipVertical,
+               let upright = candidates.first(where: { $0.turns == 0 && !$0.flipVertical })?.evidence,
+               let halfTurn = candidates.first(where: { $0.turns == 2 && !$0.flipVertical })?.evidence,
+               let fastUpright = fastEvidence.first(where: { $0.turns == 0 && !$0.flipVertical })?.evidence,
+               let fastHalfTurn = fastEvidence.first(where: { $0.turns == 2 && !$0.flipVertical })?.evidence {
+                let cjkGain = halfTurn.commonCJK >= upright.commonCJK + 2
+                let alignmentGain = halfTurn.alignment > upright.alignment + 0.010
+                let fastGain = fastHalfTurn.score > fastUpright.score * 1.25
+                    && Double(fastHalfTurn.observations) > Double(max(1, fastUpright.observations)) * 1.15
+                if cjkGain || alignmentGain || fastGain {
+                    decision = PageOrientation(
+                        rotationQuarterTurns: 2,
+                        flipVertical: false,
+                        score: halfTurn.score
+                    )
+                }
+            }
         }
         return decision
     }
@@ -307,11 +346,21 @@ enum AutoCropService {
         return output
     }
 
+    private struct OrientationEvidence {
+        let score: Double
+        let observations: Int
+        let alignment: Double
+        let commonCJK: Int
+        let characters: String
+    }
+
+    private static let commonCJKCharacters: Set<Character> = Set("的一是不了在人有我他这个们中来上大为和国地到以说时要就出会可也你对生能而子那得于着下自之年过发后作里用道行所然家种事成方多经么去法学如都同现当没动面起看定天分还进好小部其些主样理心她本前开但因只从想实日军者意无力它与长把机十民第公此已工使情明性知全三又关点正业外将两高间由问很最重并物手应战向头文体政美相见被利什二等产或新己制身果加西斯月话合回特代内信表化老给世位次度门任常先海通教儿原东声提立及比员解水名真论处走义各入几口认条平系气题活尔更别打女变四神总何电数安少报才结反受目太量再感建务做接必场件计管期市直德资命山金指克许统区保至队形社便空决治展马科司五基眼书非则听白却界达光放强即像难且权思王象完设式色路记南品住告类求据程北边死张该交规万取拉格望觉术领共确传师观清今切院让识候带导争运笑飞风步改收根干造言联持组每济车亲极林服快办议往元英士证近失转夫令准布始怎呢存未远叫台单影具罗字爱击流备兵连调深商算质团集百需价花党华城石级整府离况亚请技际约示复病息究线似官火断精满支视消越器容照须九增研写称企功包片史委乎查轻易早曾除农找装广显吧李标谈吃图念引历首医局突专费号竟另周较注语仅考落青随选列武红响虽推势参希古众构房半节土投某案黑维革划敌致陈律足态护")
+
     private static func textOrientationScore(
         _ cgImage: CGImage,
         orientation: CGImagePropertyOrientation,
         accurate: Bool = false
-    ) -> (score: Double, observations: Int) {
+    ) -> OrientationEvidence {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = accurate ? .accurate : .fast
         request.usesLanguageCorrection = accurate
@@ -346,10 +395,28 @@ enum AutoCropService {
                 + Double(min(observations.count, 40)) * 0.20
                 + Double(min(meaningfulCharacters, 600)) * 0.020
                 + horizontalShapeScore * 0.25
-            return (score, observations.count)
+            let leftEdges = observations.map { Double($0.boundingBox.minX) }
+            let rightEdges = observations.map { Double($0.boundingBox.maxX) }
+            let leftSpread = standardDeviation(leftEdges)
+            let rightSpread = standardDeviation(rightEdges)
+            let commonCJK = characters.reduce(0) { $0 + (commonCJKCharacters.contains($1) ? 1 : 0) }
+            return OrientationEvidence(
+                score: score,
+                observations: observations.count,
+                alignment: rightSpread - leftSpread,
+                commonCJK: commonCJK,
+                characters: characters
+            )
         } catch {
-            return (0, 0)
+            return OrientationEvidence(score: 0, observations: 0, alignment: 0, commonCJK: 0, characters: "")
         }
+    }
+
+    private static func standardDeviation(_ values: [Double]) -> Double {
+        guard values.count > 1 else { return 0 }
+        let mean = values.reduce(0, +) / Double(values.count)
+        let variance = values.reduce(0.0) { $0 + pow($1 - mean, 2) } / Double(values.count)
+        return sqrt(variance)
     }
 
     static func correctedImage(_ image: UIImage, quad: CropQuad) -> UIImage {
