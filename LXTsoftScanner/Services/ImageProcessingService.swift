@@ -143,7 +143,7 @@ enum ImageProcessingService {
             // section deepens faint print and hairlines flattened by
             // illumination normalization without altering true black ink.
             float calibratedLuma = sourceLuma
-                - 0.20 * sourceLuma
+                - 0.40 * sourceLuma
                     * smoothstep(0.22, 0.60, sourceLuma)
                     * (1.0 - smoothstep(0.970, 0.999, sourceLuma));
             calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
@@ -151,7 +151,7 @@ enum ImageProcessingService {
             float colorMask = smoothstep(0.025, 0.18, sourceLuma)
                 * (1.0 - smoothstep(0.70, 0.92, sourceLuma));
             color = vec3(calibratedLuma)
-                + (color - vec3(sourceLuma)) * (1.0 + 3.0 * colorMask);
+                + (color - vec3(sourceLuma)) * (1.0 + 6.0 * colorMask);
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
         }
         """)
@@ -196,7 +196,8 @@ enum ImageProcessingService {
             output = resize(
                 output,
                 maxDimension: maxDimension,
-                allowUpscale: maxDimension >= 1800
+                allowUpscale: maxDimension >= 1800,
+                useLanczos: true
             )
             output = smartHDSharpen(output)
             switch smartHDProfile {
@@ -388,14 +389,19 @@ enum ImageProcessingService {
 
     private static func smartHDSharpen(_ input: CIImage) -> CIImage {
         // Two scales recover small print and table hairlines without producing
-        // the coarse halo caused by a single large unsharp radius.
+        // the coarse halo caused by a single large unsharp radius. Radii track
+        // the real output size so Smart HD retains the same edge scale when the
+        // reference-sized 3200-3300 px export is produced.
+        let extent = input.extent
+        let longest = max(extent.width, extent.height)
+        let detailScale = max(1.0, min(1.75, longest / 2400.0))
         let fine = input.applyingFilter("CIUnsharpMask", parameters: [
-            kCIInputRadiusKey: 1.05,
-            kCIInputIntensityKey: 0.76
+            kCIInputRadiusKey: 1.18 * detailScale,
+            kCIInputIntensityKey: 0.88
         ])
         return fine.applyingFilter("CIUnsharpMask", parameters: [
-            kCIInputRadiusKey: 2.20,
-            kCIInputIntensityKey: 0.12
+            kCIInputRadiusKey: 2.45 * detailScale,
+            kCIInputIntensityKey: 0.14
         ])
     }
 
@@ -535,14 +541,24 @@ enum ImageProcessingService {
     private static func resize(
         _ image: CIImage,
         maxDimension: CGFloat,
-        allowUpscale: Bool = false
+        allowUpscale: Bool = false,
+        useLanczos: Bool = false
     ) -> CIImage {
         let extent = image.extent
         let longest = max(extent.width, extent.height)
         guard longest > 0, maxDimension > 0 else { return image }
         guard longest > maxDimension || (allowUpscale && longest < maxDimension) else { return image }
         let scale = maxDimension / longest
-        return translatedToOrigin(image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)))
+        let scaled: CIImage
+        if useLanczos {
+            scaled = image.applyingFilter("CILanczosScaleTransform", parameters: [
+                kCIInputScaleKey: scale,
+                kCIInputAspectRatioKey: 1.0
+            ])
+        } else {
+            scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        return translatedToOrigin(scaled)
     }
 
     private static func clamped(_ image: CIImage) -> CIImage {

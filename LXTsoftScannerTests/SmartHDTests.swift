@@ -91,7 +91,7 @@ final class SmartHDTests: XCTestCase {
             let output = ImageProcessingService.render(
                 page: page,
                 original: cropped,
-                maxDimension: 2400,
+                maxDimension: 3300,
                 smartHDProfile: profile
             )
 
@@ -203,41 +203,42 @@ final class SmartHDTests: XCTestCase {
                 )
             }
 
+            let white = item.profile == .whiteBackground
             XCTAssertGreaterThanOrEqual(
                 actual.standardDeviation,
-                target.standardDeviation * 0.58,
+                target.standardDeviation * (white ? 0.72 : 0.58),
                 "\(item.id): tonal detail was crushed"
             )
             XCTAssertLessThanOrEqual(
                 actual.standardDeviation,
-                target.standardDeviation * 1.80 + 3.0,
+                target.standardDeviation * (white ? 1.50 : 1.80) + (white ? 2.0 : 3.0),
                 "\(item.id): over-processing produced excess contrast/noise"
             )
             XCTAssertGreaterThanOrEqual(
                 actual.darkRatio180,
-                target.darkRatio180 * 0.52,
+                target.darkRatio180 * (white ? 0.88 : 0.52),
                 "\(item.id): ink, pencil, or fine print retention dropped below the reference"
             )
             XCTAssertLessThanOrEqual(
                 actual.darkRatio180,
-                target.darkRatio180 * 2.0 + 0.045,
+                target.darkRatio180 * (white ? 1.35 : 2.0) + (white ? 0.015 : 0.045),
                 "\(item.id): black level was crushed far below the reference"
             )
             XCTAssertGreaterThanOrEqual(
                 actual.edgeEnergy,
-                target.edgeEnergy * 0.55,
+                target.edgeEnergy * (white ? 0.88 : 0.55),
                 "\(item.id): table rules and glyph edges were softened excessively"
             )
             XCTAssertLessThanOrEqual(
                 actual.edgeEnergy,
-                target.edgeEnergy * 2.60 + 1.5,
+                target.edgeEnergy * (white ? 1.50 : 2.60) + 0.5,
                 "\(item.id): sharpening introduced halos or excessive edge energy"
             )
 
             if item.id.contains("red-notes") {
                 XCTAssertGreaterThanOrEqual(
                     actual.redInkRatio,
-                    target.redInkRatio * 0.58,
+                    target.redInkRatio * (white ? 0.90 : 0.58),
                     "\(item.id): red/blue pen annotations lost saturation or density"
                 )
             }
