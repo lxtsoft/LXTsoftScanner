@@ -349,6 +349,9 @@ final class SmartHDTests: XCTestCase {
             corrected.size.width, corrected.size.height,
             output.size.width, output.size.height))
         print(String(format: "Real capture worst edge luma=%.3f chroma=%.3f", edge.luma, edge.chroma))
+        print("REAL_EDGE_PROFILE source=" + edgeProfile(source))
+        print("REAL_EDGE_PROFILE corrected=" + edgeProfile(corrected))
+        print("REAL_EDGE_PROFILE output=" + edgeProfile(output))
         XCTAssertGreaterThan(edge.luma, 0.72, "Dark camera fringe remains on the real capture")
         XCTAssertLessThan(edge.chroma, 0.14, "Colored camera fringe remains on the real capture")
         attach(output, name: "camera-border-real-build8.jpg")
@@ -504,6 +507,46 @@ final class SmartHDTests: XCTestCase {
             lumas[max(0, Int(CGFloat(lumas.count) * 0.10))],
             chromas[min(chromas.count - 1, Int(CGFloat(chromas.count) * 0.90))]
         )
+    }
+
+    private func edgeProfile(_ image: UIImage) -> String {
+        let maxDimension: CGFloat = 520
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxDimension ? maxDimension / longest : 1
+        let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let sample = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgImage = sample.cgImage else { return "n/a" }
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        func luma(_ x: Int, _ y: Int) -> Double {
+            let i = (y * width + x) * 4
+            return (0.2126 * Double(pixels[i]) + 0.7152 * Double(pixels[i + 1]) + 0.0722 * Double(pixels[i + 2])) / 255.0
+        }
+        let midX = width / 2
+        let midY = height / 2
+        let top = (0..<6).map { String(format: "%.2f", luma(midX, $0 * 2)) }
+        let bottom = (0..<6).map { String(format: "%.2f", luma(midX, height - 1 - $0 * 2)) }
+        let left = (0..<6).map { String(format: "%.2f", luma($0 * 2, midY)) }
+        let right = (0..<6).map { String(format: "%.2f", luma(width - 1 - $0 * 2, midY)) }
+        return "T[\(top.joined(separator: ","))] B[\(bottom.joined(separator: ","))] L[\(left.joined(separator: ","))] R[\(right.joined(separator: ","))]"
     }
 
     private func loadImage(named name: String, subdirectory: String) throws -> UIImage {
