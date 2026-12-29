@@ -447,14 +447,15 @@ enum ImageProcessingService {
         let extent = input.extent
         let longest = max(extent.width, extent.height)
         let detailScale = max(1.0, min(1.75, longest / 2400.0))
-        let fine = input.applyingFilter("CIUnsharpMask", parameters: [
+        let source = paddedForFilter(input)
+        let fine = source.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 1.18 * detailScale,
             kCIInputIntensityKey: 0.88
         ])
         return fine.applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 2.45 * detailScale,
             kCIInputIntensityKey: 0.14
-        ])
+        ]).cropped(to: extent)
     }
 
     private static var smartHDToneCurveParameters: [String: Any] {
@@ -482,10 +483,10 @@ enum ImageProcessingService {
     private static func sharpen(_ input: CIImage, extent: CGRect, intensity: CGFloat) -> CIImage {
         let longest = max(extent.width, extent.height)
         let scale = max(0.85, min(2.2, longest / 1900.0))
-        return input.applyingFilter("CIUnsharpMask", parameters: [
+        return paddedForFilter(input).applyingFilter("CIUnsharpMask", parameters: [
             kCIInputRadiusKey: 1.15 * scale,
             kCIInputIntensityKey: intensity
-        ])
+        ]).cropped(to: extent)
     }
 
     private static func normalizeDocument(_ input: CIImage) -> CIImage {
@@ -637,16 +638,30 @@ enum ImageProcessingService {
         guard longest > 0, maxDimension > 0 else { return image }
         guard longest > maxDimension || (allowUpscale && longest < maxDimension) else { return image }
         let scale = maxDimension / longest
+        let target = CGRect(
+            x: 0,
+            y: 0,
+            width: round(extent.width * scale),
+            height: round(extent.height * scale)
+        )
+        let source = paddedForFilter(image)
         let scaled: CIImage
         if useLanczos {
-            scaled = image.applyingFilter("CILanczosScaleTransform", parameters: [
+            scaled = source.applyingFilter("CILanczosScaleTransform", parameters: [
                 kCIInputScaleKey: scale,
                 kCIInputAspectRatioKey: 1.0
             ])
         } else {
-            scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        return translatedToOrigin(scaled)
+        return translatedToOrigin(scaled).cropped(to: target)
+    }
+
+    // Reconstruction filters (Lanczos, unsharp, noise reduction) read pixels
+    // outside the image extent near all four borders. Out-of-bounds taps are
+    // transparent black and appear as a dark seam after Smart HD contrast.
+    private static func paddedForFilter(_ image: CIImage, margin: CGFloat = 12) -> CIImage {
+        image.clampedToExtent().cropped(to: image.extent.insetBy(dx: -margin, dy: -margin))
     }
 
     private static func clamped(_ image: CIImage) -> CIImage {

@@ -537,6 +537,13 @@ final class SmartHDTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        // Also write to the host app's Documents so CI exports review images
+        // even when the .xcresult bundle is not locally decompressible.
+        if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let directory = documents.appendingPathComponent("SmartHDArtifacts", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+        }
     }
 
     private func makeHighResolutionJPEGPage() -> UIImage {
