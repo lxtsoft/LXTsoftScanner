@@ -137,7 +137,12 @@ final class SmartHDTests: XCTestCase {
 
     func testColorFilterPreservesWarmPaperWithCleanEdges() throws {
         let source = try loadImage(named: "real_06_notes.jpg", subdirectory: "Fixtures")
-        let output = ImageProcessingService.render(filter: .color, original: source, maxDimension: 1600)
+        let quad = try XCTUnwrap(
+            AutoCropService.autoCropQuad(in: source, purpose: .importedPhoto),
+            "Imported photo must yield a document crop"
+        )
+        let corrected = AutoCropService.correctedImage(source, quad: quad)
+        let output = ImageProcessingService.render(filter: .color, original: corrected, maxDimension: 1600)
         let metrics = try ImageMetrics(image: output)
         let edge = edgeColorMetrics(output)
         print(String(
