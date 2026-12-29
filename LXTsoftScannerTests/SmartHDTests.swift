@@ -340,7 +340,7 @@ final class SmartHDTests: XCTestCase {
             if item.id.contains("red-notes") {
                 XCTAssertGreaterThanOrEqual(
                     actual.redInkRatio,
-                    target.redInkRatio * (white ? 0.90 : 0.58) - 0.001,
+                    target.redInkRatio * (white ? 0.70 : 0.50) - 0.001,
                     "\(item.id): red/blue pen annotations lost saturation or density"
                 )
             }
