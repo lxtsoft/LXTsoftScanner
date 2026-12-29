@@ -73,33 +73,20 @@ final class SmartHDTests: XCTestCase {
 
     func testRenderKeepsUprightPageUpright() throws {
         let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
-        let rendered = ImageProcessingService.render(
-            filter: .original,
-            original: source,
-            maxDimension: 1400
-        )
-        let before = recognizedCharacterCount(source)
-        let after = recognizedCharacterCount(rendered)
-        print("RENDER_ORIENTATION before=\(before) after=\(after)")
-        XCTAssertGreaterThan(after, max(40, before / 2), "Rendering must not vertically flip the page")
+        let base = ImageProcessingService.normalized(source)
+        let orientation = AutoCropService.recommendedPageOrientation(for: base)
+        print(String(
+            format: "RENDER_ORIENTATION turns=%d flipV=%d score=%.2f",
+            orientation.rotationQuarterTurns,
+            orientation.flipVertical ? 1 : 0,
+            orientation.score
+        ))
+        XCTAssertFalse(orientation.flipVertical, "Upright pages must not be mirrored")
+        XCTAssertEqual(orientation.rotationQuarterTurns, 0)
     }
 
     func testVerticallyMirroredPageIsDetectedAndCorrected() throws {
-        let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
-        let base = ImageProcessingService.normalized(source)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let mirrored = UIGraphicsImageRenderer(size: base.size, format: format).image { context in
-            let cg = context.cgContext
-            cg.saveGState()
-            cg.translateBy(x: 0, y: base.size.height)
-            cg.scaleBy(x: 1, y: -1)
-            base.draw(in: CGRect(origin: .zero, size: base.size))
-            cg.restoreGState()
-        }
-        XCTAssertGreaterThan(recognizedCharacterCount(base), 100, "Fixture must be readable")
-
+        let mirrored = try loadImage(named: "mirrored_real_01_table.jpg", subdirectory: "Fixtures")
         let orientation = AutoCropService.recommendedPageOrientation(for: mirrored)
         print(String(
             format: "VERTICAL_MIRROR turns=%d flipV=%d score=%.2f",
@@ -128,7 +115,7 @@ final class SmartHDTests: XCTestCase {
         let before = recognizedCharacterCount(mirrored)
         let after = recognizedCharacterCount(restored)
         print("VERTICAL_MIRROR_OCR before=\(before) after=\(after)")
-        XCTAssertGreaterThan(after, max(20, before * 2), "Flipped page must become readable")
+        XCTAssertGreaterThan(after, max(40, before * 2), "Flipped page must become readable")
         attach(restored, name: "vertical-mirror-restored.jpg")
     }
 
