@@ -112,10 +112,29 @@ final class SmartHDTests: XCTestCase {
             maxDimension: 1400,
             includeAnnotations: false
         )
+        let upright = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
+        let uprightPage = ScanPage(
+            imageFileName: "upright-page",
+            filter: .original,
+            rotationQuarterTurns: 0,
+            flipVertical: false
+        )
+        let uprightRender = ImageProcessingService.render(
+            page: uprightPage,
+            original: upright,
+            maxDimension: 1400,
+            includeAnnotations: false
+        )
         let before = recognizedCharacterCount(mirrored)
         let after = recognizedCharacterCount(restored)
-        print("VERTICAL_MIRROR_OCR before=\(before) after=\(after)")
-        XCTAssertGreaterThan(after, max(40, before * 2), "Flipped page must become readable")
+        let expected = recognizedCharacterCount(uprightRender)
+        print("VERTICAL_MIRROR_OCR before=\(before) after=\(after) uprightRender=\(expected)")
+        XCTAssertGreaterThan(after, 100, "Flipped page must become readable")
+        XCTAssertGreaterThanOrEqual(
+            after,
+            Int(Double(expected) * 0.85),
+            "Corrected mirror page must match upright rendering readability"
+        )
         attach(restored, name: "vertical-mirror-restored.jpg")
     }
 
