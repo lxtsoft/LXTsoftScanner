@@ -71,6 +71,26 @@ final class SmartHDTests: XCTestCase {
         XCTAssertGreaterThan(metrics.darkRatio, 0.001, "Dark text pixels must survive enhancement")
     }
 
+    func testRealDeviceMirrorSamplesOrientation() throws {
+        let samples: [(file: String, turns: Int, flip: Bool)] = [
+            ("real_vflip_cable_table.jpg", 0, true),
+            ("real_hflip_handwriting.jpg", 2, true)
+        ]
+        for sample in samples {
+            let image = try loadImage(named: sample.file, subdirectory: "Fixtures")
+            let orientation = AutoCropService.recommendedPageOrientation(for: image)
+            print(String(
+                format: "REAL_ORIENTATION id=%@ turns=%d flipV=%d score=%.2f",
+                sample.file,
+                orientation.rotationQuarterTurns,
+                orientation.flipVertical ? 1 : 0,
+                orientation.score
+            ))
+            XCTAssertEqual(orientation.rotationQuarterTurns, sample.turns, "\(sample.file): rotation")
+            XCTAssertEqual(orientation.flipVertical, sample.flip, "\(sample.file): vertical mirror")
+        }
+    }
+
     func testRenderKeepsUprightPageUpright() throws {
         let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
         let base = ImageProcessingService.normalized(source)

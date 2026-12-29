@@ -170,7 +170,7 @@ enum AutoCropService {
             return PageOrientation()
         }
 
-        var candidates: [(turns: Int, flipVertical: Bool, score: Double, observations: Int)] = []
+        var candidateImages: [(turns: Int, flipVertical: Bool, cg: CGImage)] = []
         for flip in [false, true] {
             let transformed = flip ? verticallyFlipped(base) : base
             for turns in 0..<4 {
@@ -179,34 +179,60 @@ enum AutoCropService {
                     rotated,
                     from: rotated.extent
                 ) else { continue }
-                let result = textOrientationScore(candidateCG, orientation: .up)
-                candidates.append((turns, flip, result.score, result.observations))
+                candidateImages.append((turns, flip, candidateCG))
             }
         }
 
-        let baseline = candidates.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
+        func evaluate(_ accurate: Bool) -> [(turns: Int, flipVertical: Bool, score: Double, observations: Int)] {
+            candidateImages.map { candidate in
+                let result = textOrientationScore(candidate.cg, orientation: .up, accurate: accurate)
+                return (candidate.turns, candidate.flipVertical, result.score, result.observations)
+            }
+        }
+
+        var candidates = evaluate(false)
         #if DEBUG
         print("ORIENTATION_SCORES " + candidates.map {
             "turns=\($0.turns) flipV=\($0.flipVertical) obs=\($0.observations) score=\($0.score)"
         }.joined(separator: " | "))
         #endif
 
-        // A pure 180-degree rotation is excluded: dense tables and repeated
-        // numeric columns make upside-down OCR scores deceptively close to the
-        // upright baseline. Mirrored candidates are safe because mirrored CJK
-        // text is not readable by the recognizer.
-        let eligible = candidates.filter { !($0.flipVertical == false && $0.turns == 2) }
-        guard let best = eligible.max(by: { $0.score < $1.score }),
-              best.observations >= 1,
-              best.score > baseline + 1.10,
-              best.score > max(1.50, baseline * 1.18) else {
-            return PageOrientation()
+        func choose(_ scores: [(turns: Int, flipVertical: Bool, score: Double, observations: Int)]) -> PageOrientation {
+            let baseline = scores.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
+            // A pure 180-degree rotation is excluded: dense tables and repeated
+            // numeric columns make upside-down OCR scores deceptively close to
+            // the upright baseline. Mirrored candidates are safe because
+            // mirrored CJK text is not readable by the recognizer.
+            let eligible = scores.filter { !($0.flipVertical == false && $0.turns == 2) }
+            guard let best = eligible.max(by: { $0.score < $1.score }),
+                  best.observations >= 1,
+                  best.score > baseline + 1.10,
+                  best.score > max(1.50, baseline * 1.18) else {
+                return PageOrientation()
+            }
+            return PageOrientation(
+                rotationQuarterTurns: best.turns,
+                flipVertical: best.flipVertical,
+                score: best.score
+            )
         }
-        return PageOrientation(
-            rotationQuarterTurns: best.turns,
-            flipVertical: best.flipVertical,
-            score: best.score
-        )
+
+        var decision = choose(candidates)
+        // Handwriting yields weak fast-recognition scores; re-evaluate all
+        // eight candidates with the accurate recognizer before accepting a
+        // no-change decision or a marginal winner.
+        let baseline = candidates.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
+        let bestScore = candidates.map(\.score).max() ?? 0
+        if decision.score < 18 || bestScore < baseline * 1.45 {
+            candidates = evaluate(true)
+            #if DEBUG
+            print("ORIENTATION_ACCURATE " + candidates.map {
+                "turns=\($0.turns) flipV=\($0.flipVertical) obs=\($0.observations) score=\($0.score)"
+            }.joined(separator: " | "))
+            #endif
+            decision = choose(candidates)
+        }
+        return decision
     }
 
     private static let orientationContext: CIContext = {
@@ -276,14 +302,12 @@ enum AutoCropService {
 
     private static func textOrientationScore(
         _ cgImage: CGImage,
-        orientation: CGImagePropertyOrientation
+        orientation: CGImagePropertyOrientation,
+        accurate: Bool = false
     ) -> (score: Double, observations: Int) {
         let request = VNRecognizeTextRequest()
-        // Orientation detection runs on every newly captured page, so use
-        // the fast recognizer plus line-shape evidence instead of slow
-        // accurate OCR passes.
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
+        request.recognitionLevel = accurate ? .accurate : .fast
+        request.usesLanguageCorrection = accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.minimumTextHeight = 0.004
 
