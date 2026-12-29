@@ -142,16 +142,23 @@ struct ScanPage: Identifiable, Codable, Hashable {
     let imageFileName: String
     var filter: ScanFilter
     var rotationQuarterTurns: Int
+    var flipVertical: Bool
     var cropQuad: CropQuad
     var ocrText: String?
     var annotations: [InkStroke]
     let createdAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, imageFileName, filter, rotationQuarterTurns, flipVertical
+        case cropQuad, ocrText, annotations, createdAt
+    }
 
     init(
         id: UUID = UUID(),
         imageFileName: String,
         filter: ScanFilter = .smartHD,
         rotationQuarterTurns: Int = 0,
+        flipVertical: Bool = false,
         cropQuad: CropQuad = .full,
         ocrText: String? = nil,
         annotations: [InkStroke] = [],
@@ -161,10 +168,37 @@ struct ScanPage: Identifiable, Codable, Hashable {
         self.imageFileName = imageFileName
         self.filter = filter
         self.rotationQuarterTurns = rotationQuarterTurns
+        self.flipVertical = flipVertical
         self.cropQuad = cropQuad
         self.ocrText = ocrText
         self.annotations = annotations
         self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        imageFileName = try container.decode(String.self, forKey: .imageFileName)
+        filter = try container.decode(ScanFilter.self, forKey: .filter)
+        rotationQuarterTurns = try container.decode(Int.self, forKey: .rotationQuarterTurns)
+        flipVertical = try container.decodeIfPresent(Bool.self, forKey: .flipVertical) ?? false
+        cropQuad = try container.decode(CropQuad.self, forKey: .cropQuad)
+        ocrText = try container.decodeIfPresent(String.self, forKey: .ocrText)
+        annotations = try container.decode([InkStroke].self, forKey: .annotations)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(imageFileName, forKey: .imageFileName)
+        try container.encode(filter, forKey: .filter)
+        try container.encode(rotationQuarterTurns, forKey: .rotationQuarterTurns)
+        try container.encode(flipVertical, forKey: .flipVertical)
+        try container.encode(cropQuad, forKey: .cropQuad)
+        try container.encodeIfPresent(ocrText, forKey: .ocrText)
+        try container.encode(annotations, forKey: .annotations)
+        try container.encode(createdAt, forKey: .createdAt)
     }
 }
 

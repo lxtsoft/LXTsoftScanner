@@ -45,6 +45,10 @@ struct PageEditorView: View {
                             incrementRotation()
                         } label: { Label("向右旋转", systemImage: "rotate.right") }
                         Button {
+                            page.flipVertical.toggle()
+                            commitAndRefresh()
+                        } label: { Label("上下翻转", systemImage: "arrow.up.arrow.down") }
+                        Button {
                             showCrop = true
                         } label: { Label("手动裁角", systemImage: "crop") }
                         Button {

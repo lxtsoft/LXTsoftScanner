@@ -233,6 +233,9 @@ enum ImageProcessingService {
         if page.cropQuad != .full {
             output = perspectiveCorrected(output, quad: page.cropQuad)
         }
+        if page.flipVertical {
+            output = flipVertically(output)
+        }
         output = rotate(output, quarterTurns: page.rotationQuarterTurns)
 
         // Smart HD first neutralizes illumination at native crop resolution,
@@ -369,6 +372,15 @@ enum ImageProcessingService {
         filter.bottomRight = point(quad.bottomRight)
         guard let output = filter.outputImage else { return image }
         return translatedToOrigin(output)
+    }
+
+    private static func flipVertically(_ image: CIImage) -> CIImage {
+        let extent = translatedToOrigin(image).extent
+        let center = extent.center
+        var transform = CGAffineTransform(translationX: center.x, y: center.y)
+        transform = transform.scaledBy(x: 1, y: -1)
+        transform = transform.translatedBy(x: -center.x, y: -center.y)
+        return translatedToOrigin(image.transformed(by: transform))
     }
 
     private static func rotate(_ image: CIImage, quarterTurns: Int) -> CIImage {

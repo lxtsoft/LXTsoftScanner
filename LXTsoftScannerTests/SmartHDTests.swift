@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import Vision
 @testable import LXTsoftScanner
 
 final class SmartHDTests: XCTestCase {
@@ -68,6 +69,64 @@ final class SmartHDTests: XCTestCase {
         XCTAssertLessThan(metrics.mean, 253.5, "Real-size camera JPEGs must not become a blank page")
         XCTAssertGreaterThan(metrics.standardDeviation, 20, "Text must remain visible on high-resolution input")
         XCTAssertGreaterThan(metrics.darkRatio, 0.001, "Dark text pixels must survive enhancement")
+    }
+
+    func testVerticallyMirroredPageIsDetectedAndCorrected() throws {
+        let source = try loadImage(named: "real_01_table.jpg", subdirectory: "Fixtures")
+        let base = ImageProcessingService.normalized(source)
+        let ci = try XCTUnwrap(CIImage(image: base))
+        let center = ci.extent.center
+        var transform = CGAffineTransform(translationX: center.x, y: center.y)
+        transform = transform.scaledBy(x: 1, y: -1)
+        transform = transform.translatedBy(x: -center.x, y: -center.y)
+        let flipped = ci.transformed(by: transform)
+        let context = CIContext()
+        let cg = try XCTUnwrap(context.createCGImage(flipped, from: flipped.extent))
+        let mirrored = UIImage(cgImage: cg, scale: 1, orientation: .up)
+
+        let orientation = AutoCropService.recommendedPageOrientation(for: mirrored)
+        print(String(
+            format: "VERTICAL_MIRROR turns=%d flipV=%d score=%.2f",
+            orientation.rotationQuarterTurns,
+            orientation.flipVertical ? 1 : 0,
+            orientation.score
+        ))
+        XCTAssertTrue(
+            orientation.flipVertical,
+            "Vertically mirrored camera pages must be detected and flipped"
+        )
+        XCTAssertEqual(orientation.rotationQuarterTurns, 0)
+
+        let page = ScanPage(
+            imageFileName: "mirrored-page",
+            filter: .original,
+            rotationQuarterTurns: orientation.rotationQuarterTurns,
+            flipVertical: orientation.flipVertical
+        )
+        let restored = ImageProcessingService.render(
+            page: page,
+            original: mirrored,
+            maxDimension: 1400,
+            includeAnnotations: false
+        )
+        let before = recognizedCharacterCount(mirrored)
+        let after = recognizedCharacterCount(restored)
+        print("VERTICAL_MIRROR_OCR before=\(before) after=\(after)")
+        XCTAssertGreaterThan(after, max(20, before * 2), "Flipped page must become readable")
+        attach(restored, name: "vertical-mirror-restored.jpg")
+    }
+
+    private func recognizedCharacterCount(_ image: UIImage) -> Int {
+        guard let cgImage = image.cgImage else { return 0 }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.minimumTextHeight = 0.004
+        try? VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+        return (request.results ?? []).reduce(0) { total, observation in
+            total + (observation.topCandidates(1).first?.string.count ?? 0)
+        }
     }
 
     func testSmartHDMatchesReferenceGoldenSamples() throws {

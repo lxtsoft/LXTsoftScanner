@@ -309,6 +309,7 @@ final class DocumentStore: ObservableObject {
         )
         copy.cropQuad = originalPage.cropQuad
         copy.rotationQuarterTurns = originalPage.rotationQuarterTurns
+        copy.flipVertical = originalPage.flipVertical
         copy.annotations = originalPage.annotations
         copy.ocrText = originalPage.ocrText
         if let pageIndex = documents[documentIndex].pages.firstIndex(where: { $0.id == pageID }) {
@@ -337,6 +338,7 @@ final class DocumentStore: ObservableObject {
             let originalPage = source.pages[index]
             copy.pages[index].filter = originalPage.filter
             copy.pages[index].rotationQuarterTurns = originalPage.rotationQuarterTurns
+            copy.pages[index].flipVertical = originalPage.flipVertical
             copy.pages[index].cropQuad = originalPage.cropQuad
             copy.pages[index].ocrText = originalPage.ocrText
             copy.pages[index].annotations = originalPage.annotations
@@ -376,6 +378,7 @@ final class DocumentStore: ObservableObject {
             let source = sourcePages[index].page
             merged.pages[index].filter = source.filter
             merged.pages[index].rotationQuarterTurns = source.rotationQuarterTurns
+            merged.pages[index].flipVertical = source.flipVertical
             merged.pages[index].cropQuad = source.cropQuad
             merged.pages[index].ocrText = source.ocrText
             merged.pages[index].annotations = source.annotations
@@ -537,10 +540,11 @@ final class DocumentStore: ObservableObject {
             let purpose: AutoCropPurpose = source == .documentCamera ? .documentCamera : .importedPhoto
             page.cropQuad = AutoCropService.autoCropQuad(in: normalized, purpose: purpose) ?? .full
 
-            // Detect text orientation only after perspective correction. Half-turn
-            // guesses are deliberately disabled because handwriting can make
-            // upside-down OCR scores look deceptively strong; manual rotation
-            // remains available for those rare pages.
+            // Detect text orientation only after perspective correction. The
+            // eight-way search also detects vertically mirrored pages, which a
+            // rotation-only classifier cannot repair. Pure 180-degree guesses
+            // stay disabled because handwriting and tables make upside-down OCR
+            // scores deceptively strong.
             let geometryPage = ScanPage(
                 imageFileName: "geometry-preview",
                 filter: .original,
@@ -552,10 +556,9 @@ final class DocumentStore: ObservableObject {
                 maxDimension: 1800,
                 includeAnnotations: false
             )
-            page.rotationQuarterTurns = AutoCropService.recommendedRotation(
-                for: correctedPreview,
-                allowsHalfTurn: false
-            )
+            let orientation = AutoCropService.recommendedPageOrientation(for: correctedPreview)
+            page.rotationQuarterTurns = orientation.rotationQuarterTurns
+            page.flipVertical = orientation.flipVertical
         }
         guard let data = normalized.jpegData(compressionQuality: 0.95) else {
             throw DocumentStoreError.imageEncodingFailed

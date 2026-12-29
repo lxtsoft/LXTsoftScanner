@@ -11,6 +11,12 @@ enum AutoCropService {
     private static let documentCameraMinimumInset: CGFloat = 0.0160
     private static let borderDetectionSafetyInset: CGFloat = 0.0060
 
+    struct PageOrientation {
+        var rotationQuarterTurns: Int = 0
+        var flipVertical: Bool = false
+        var score: Double = 0
+    }
+
     private struct BorderTrim {
         var top: CGFloat = 0
         var left: CGFloat = 0
@@ -120,20 +126,7 @@ enum AutoCropService {
     }
 
     static func recommendedRotation(for image: UIImage, allowsHalfTurn: Bool = true) -> Int {
-        let maxAnalysisDimension: CGFloat = 1600
-        let longest = max(image.size.width, image.size.height)
-        let analysisScale = longest > maxAnalysisDimension ? maxAnalysisDimension / longest : 1
-        let analysisSize = CGSize(
-            width: max(1, image.size.width * analysisScale),
-            height: max(1, image.size.height * analysisScale)
-        )
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let analysisImage = UIGraphicsImageRenderer(size: analysisSize, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: analysisSize))
-        }
-        guard let cgImage = analysisImage.cgImage else { return 0 }
+        guard let cgImage = analysisCGImage(for: image) else { return 0 }
         let candidates: [(turns: Int, orientation: CGImagePropertyOrientation)] = [
             (0, .up),
             (1, .right),
@@ -142,43 +135,12 @@ enum AutoCropService {
         ]
 
         let scores = candidates.map { candidate -> OrientationScore in
-            let request = VNRecognizeTextRequest()
-            // Orientation detection runs on every newly captured page, so use
-            // the fast recognizer plus line-shape evidence instead of four slow
-            // accurate OCR passes.
-            request.recognitionLevel = .fast
-            request.usesLanguageCorrection = false
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            request.minimumTextHeight = 0.004
-
-            let handler = VNImageRequestHandler(
-                cgImage: cgImage,
-                orientation: candidate.orientation,
-                options: [:]
+            let result = textOrientationScore(cgImage, orientation: candidate.orientation)
+            return OrientationScore(
+                turns: candidate.turns,
+                observations: result.observations,
+                score: result.score
             )
-            do {
-                try handler.perform([request])
-                let observations = request.results ?? []
-                let confidence = observations.reduce(0.0) { $0 + Double($1.confidence) }
-                let characters = observations
-                    .compactMap { $0.topCandidates(1).first?.string }
-                    .joined()
-                let meaningfulCharacters = characters.unicodeScalars.reduce(0) { count, scalar in
-                    CharacterSet.alphanumerics.contains(scalar) ? count + 1 : count
-                }
-                let horizontalShapeScore = observations.reduce(0.0) { total, observation in
-                    let box = observation.boundingBox
-                    let ratio = Double(box.width / max(box.height, 0.001))
-                    return total + Double(observation.confidence) * min(max(ratio, 0.0), 3.0)
-                }
-                let score = confidence
-                    + Double(min(observations.count, 40)) * 0.20
-                    + Double(min(meaningfulCharacters, 600)) * 0.008
-                    + horizontalShapeScore * 0.45
-                return OrientationScore(turns: candidate.turns, observations: observations.count, score: score)
-            } catch {
-                return OrientationScore(turns: candidate.turns, observations: 0, score: 0)
-            }
         }
 
         let baseline = scores.first { $0.turns == 0 }?.score ?? 0
@@ -196,6 +158,163 @@ enum AutoCropService {
             return 0
         }
         return best.turns
+    }
+
+    /// Detects all eight page orientations (four rotations × vertical mirror)
+    /// because VNDocumentCamera can return vertically mirrored pages in some
+    /// capture postures. The returned geometry is the exact transform that must
+    /// be applied by ImageProcessingService before enhancement.
+    static func recommendedPageOrientation(for image: UIImage) -> PageOrientation {
+        guard let base = analysisCIImage(for: image),
+              let cgImage = orientationContext.createCGImage(base, from: base.extent) else {
+            return PageOrientation()
+        }
+
+        var candidates: [(turns: Int, flipVertical: Bool, score: Double, observations: Int)] = []
+        for flip in [false, true] {
+            let transformed = flip ? verticallyFlipped(base) : base
+            for turns in 0..<4 {
+                let rotated = rotated(transformed, quarterTurns: turns)
+                guard let candidateCG = orientationContext.createCGImage(
+                    rotated,
+                    from: rotated.extent
+                ) else { continue }
+                let result = textOrientationScore(candidateCG, orientation: .up)
+                candidates.append((turns, flip, result.score, result.observations))
+            }
+        }
+
+        let baseline = candidates.first { $0.turns == 0 && !$0.flipVertical }?.score ?? 0
+        #if DEBUG
+        print("ORIENTATION_SCORES " + candidates.map {
+            "turns=\($0.turns) flipV=\($0.flipVertical) obs=\($0.observations) score=\($0.score)"
+        }.joined(separator: " | "))
+        #endif
+
+        // A pure 180-degree rotation is excluded: dense tables and repeated
+        // numeric columns make upside-down OCR scores deceptively close to the
+        // upright baseline. Mirrored candidates are safe because mirrored CJK
+        // text is not readable by the recognizer.
+        let eligible = candidates.filter { !($0.flipVertical == false && $0.turns == 2) }
+        guard let best = eligible.max(by: { $0.score < $1.score }),
+              best.observations >= 1,
+              best.score > baseline + 1.10,
+              best.score > max(1.50, baseline * 1.18) else {
+            return PageOrientation()
+        }
+        return PageOrientation(
+            rotationQuarterTurns: best.turns,
+            flipVertical: best.flipVertical,
+            score: best.score
+        )
+    }
+
+    private static let orientationContext: CIContext = {
+        let options: [CIContextOption: Any] = [
+            .useSoftwareRenderer: false,
+            .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
+            .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any
+        ]
+        return CIContext(options: options)
+    }()
+
+    private static func analysisCGImage(for image: UIImage) -> CGImage? {
+        let maxAnalysisDimension: CGFloat = 1600
+        let longest = max(image.size.width, image.size.height)
+        let analysisScale = longest > maxAnalysisDimension ? maxAnalysisDimension / longest : 1
+        let analysisSize = CGSize(
+            width: max(1, image.size.width * analysisScale),
+            height: max(1, image.size.height * analysisScale)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let analysisImage = UIGraphicsImageRenderer(size: analysisSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: analysisSize))
+        }
+        return analysisImage.cgImage
+    }
+
+    private static func analysisCIImage(for image: UIImage) -> CIImage? {
+        let base = ImageProcessingService.normalized(image)
+        guard let ci = CIImage(image: base) else { return nil }
+        let longest = max(ci.extent.width, ci.extent.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1.0, 1600 / longest)
+        return ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    }
+
+    private static func originNormalized(_ image: CIImage) -> CIImage {
+        let extent = image.extent
+        guard extent.origin.x != 0 || extent.origin.y != 0 else { return image }
+        return image.transformed(
+            by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)
+        )
+    }
+
+    private static func verticallyFlipped(_ image: CIImage) -> CIImage {
+        let extent = originNormalized(image).extent
+        let center = extent.center
+        var transform = CGAffineTransform(translationX: center.x, y: center.y)
+        transform = transform.scaledBy(x: 1, y: -1)
+        transform = transform.translatedBy(x: -center.x, y: -center.y)
+        return originNormalized(image.transformed(by: transform))
+    }
+
+    private static func rotated(_ image: CIImage, quarterTurns: Int) -> CIImage {
+        var output = originNormalized(image)
+        for _ in 0..<((quarterTurns % 4) + 4) % 4 {
+            let extent = output.extent
+            let center = extent.center
+            var transform = CGAffineTransform(translationX: center.x, y: center.y)
+            transform = transform.rotated(by: -CGFloat.pi / 2)
+            transform = transform.translatedBy(x: -center.x, y: -center.y)
+            output = originNormalized(output.transformed(by: transform))
+        }
+        return output
+    }
+
+    private static func textOrientationScore(
+        _ cgImage: CGImage,
+        orientation: CGImagePropertyOrientation
+    ) -> (score: Double, observations: Int) {
+        let request = VNRecognizeTextRequest()
+        // Orientation detection runs on every newly captured page, so use
+        // the fast recognizer plus line-shape evidence instead of slow
+        // accurate OCR passes.
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.minimumTextHeight = 0.004
+
+        let handler = VNImageRequestHandler(
+            cgImage: cgImage,
+            orientation: orientation,
+            options: [:]
+        )
+        do {
+            try handler.perform([request])
+            let observations = request.results ?? []
+            let confidence = observations.reduce(0.0) { $0 + Double($1.confidence) }
+            let characters = observations
+                .compactMap { $0.topCandidates(1).first?.string }
+                .joined()
+            let meaningfulCharacters = characters.unicodeScalars.reduce(0) { count, scalar in
+                CharacterSet.alphanumerics.contains(scalar) ? count + 1 : count
+            }
+            let horizontalShapeScore = observations.reduce(0.0) { total, observation in
+                let box = observation.boundingBox
+                let ratio = Double(box.width / max(box.height, 0.001))
+                return total + Double(observation.confidence) * min(max(ratio, 0.0), 3.0)
+            }
+            let score = confidence
+                + Double(min(observations.count, 40)) * 0.20
+                + Double(min(meaningfulCharacters, 600)) * 0.008
+                + horizontalShapeScore * 0.45
+            return (score, observations.count)
+        } catch {
+            return (0, 0)
+        }
     }
 
     static func correctedImage(_ image: UIImage, quad: CropQuad) -> UIImage {
