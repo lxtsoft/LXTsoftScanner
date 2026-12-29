@@ -8,7 +8,7 @@ enum AutoCropPurpose {
 }
 
 enum AutoCropService {
-    private static let documentCameraMinimumInset: CGFloat = 0.0070
+    private static let documentCameraMinimumInset: CGFloat = 0.0160
     private static let borderDetectionSafetyInset: CGFloat = 0.0060
 
     private struct BorderTrim {
@@ -112,7 +112,7 @@ enum AutoCropService {
                 maxDimension: 900,
                 includeAnnotations: false
             )
-            let residualTrim = borderTrimFractions(in: edgePreview)
+            let residualTrim = borderTrimFractions(in: edgePreview, safetyInset: 0)
             refined = inset(refined, trim: residualTrim).clamped()
         }
         guard normalizedArea(of: refined) >= 0.07 else { return nil }
@@ -217,7 +217,10 @@ enum AutoCropService {
         return [left, right]
     }
 
-    private static func borderTrimFractions(in image: UIImage) -> BorderTrim {
+    private static func borderTrimFractions(
+        in image: UIImage,
+        safetyInset: CGFloat = borderDetectionSafetyInset
+    ) -> BorderTrim {
         let maxDimension: CGFloat = 520
         let longest = max(image.size.width, image.size.height)
         let scale = longest > maxDimension ? maxDimension / longest : 1
@@ -310,7 +313,7 @@ enum AutoCropService {
             let step: CGFloat = 0.0025
             let limit: CGFloat = 0.0800
             let edgeScore = paperFraction(side: side, fraction: 0)
-            if edgeScore >= 0.90 { return borderDetectionSafetyInset }
+            if edgeScore >= 0.90 { return safetyInset }
 
             var fraction: CGFloat = step
             while fraction <= limit {
