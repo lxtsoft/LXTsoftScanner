@@ -146,7 +146,14 @@ enum ImageProcessingService {
                 - 0.40 * sourceLuma
                     * smoothstep(0.22, 0.60, sourceLuma)
                     * (1.0 - smoothstep(0.970, 0.999, sourceLuma));
-            calibratedLuma = clamp(calibratedLuma, 0.0, 1.0);
+            float chromaForDensity = max(color.r, max(color.g, color.b))
+                - min(color.r, min(color.g, color.b));
+            float neutralMidtone = 1.0 - smoothstep(0.035, 0.16, chromaForDensity);
+            float extraMidtoneDensity = 0.10 * sourceLuma
+                * smoothstep(0.22, 0.60, sourceLuma)
+                * (1.0 - smoothstep(0.94, 0.995, sourceLuma))
+                * neutralMidtone;
+            calibratedLuma = clamp(calibratedLuma - extraMidtoneDensity, 0.0, 1.0);
 
             float colorMask = smoothstep(0.025, 0.18, sourceLuma)
                 * (1.0 - smoothstep(0.70, 0.92, sourceLuma));
@@ -164,9 +171,9 @@ enum ImageProcessingService {
                 * neutralSecondary
                 * smoothstep(0.080, 0.300, colorLuma)
                 * (1.0 - smoothstep(0.94, 0.995, max(color.r, max(color.g, color.b))));
-            color.r = clamp(color.r + 0.24 * redInkMask, 0.0, 1.0);
-            color.g = clamp(color.g - 0.055 * redInkMask, 0.0, 1.0);
-            color.b = clamp(color.b - 0.055 * redInkMask, 0.0, 1.0);
+            color.r = clamp(color.r + 0.30 * redInkMask, 0.0, 1.0);
+            color.g = clamp(color.g - 0.18 * redInkMask, 0.0, 1.0);
+            color.b = clamp(color.b - 0.18 * redInkMask, 0.0, 1.0);
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
         }
         """)
