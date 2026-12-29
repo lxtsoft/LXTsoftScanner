@@ -152,7 +152,42 @@ enum ImageProcessingService {
                 * (1.0 - smoothstep(0.70, 0.92, sourceLuma));
             color = vec3(calibratedLuma)
                 + (color - vec3(sourceLuma)) * (1.0 + 6.0 * colorMask);
+
+            // Recover the deep, neutral-secondary colour of red pen strokes.
+            // Requiring green and blue to be close together keeps warm table
+            // rules and paper stains out of this selective correction.
+            float redDominance = color.r - max(color.g, color.b);
+            float neutralSecondary = 1.0
+                - smoothstep(0.025, 0.125, abs(color.g - color.b));
+            float colorLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+            float redInkMask = smoothstep(0.006, 0.070, redDominance)
+                * neutralSecondary
+                * smoothstep(0.080, 0.300, colorLuma)
+                * (1.0 - smoothstep(0.94, 0.995, max(color.r, max(color.g, color.b))));
+            color.r = clamp(color.r + 0.10 * redInkMask, 0.0, 1.0);
+            color.g = clamp(color.g - 0.02 * redInkMask, 0.0, 1.0);
+            color.b = clamp(color.b - 0.02 * redInkMask, 0.0, 1.0);
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
+        }
+        """)
+
+    // A separate, small-radius pass restores faint print and hairlines that
+    // were already soft in the camera JPEG. Restricting the difference to
+    // mid-tone weak edges avoids extra halos on strong black rules.
+    private static let whiteWeakDetailKernel = CIColorKernel(source: """
+        kernel vec4 lxtRecoverWhiteWeakDetail(__sample sourcePixel, __sample blurPixel) {
+            vec3 source = clamp(sourcePixel.rgb, 0.0, 1.0);
+            vec3 blurred = clamp(blurPixel.rgb, 0.0, 1.0);
+            float sourceLuma = dot(source, vec3(0.2126, 0.7152, 0.0722));
+            float blurLuma = dot(blurred, vec3(0.2126, 0.7152, 0.0722));
+            float detail = sourceLuma - blurLuma;
+            float low = min(sourceLuma, blurLuma);
+            float high = max(sourceLuma, blurLuma);
+            float inkRange = smoothstep(0.075, 0.28, low)
+                * (1.0 - smoothstep(0.94, 0.995, high));
+            float weakDetail = 1.0 - smoothstep(0.045, 0.19, abs(detail));
+            float recovery = detail * 0.34 * inkRange * weakDetail;
+            return vec4(clamp(source + vec3(recovery), vec3(0.0), vec3(1.0)), sourcePixel.a);
         }
         """)
 
@@ -204,6 +239,7 @@ enum ImageProcessingService {
             case .warmColor:
                 output = calibrateWarmOutput(output)
             case .whiteBackground:
+                output = recoverWhiteWeakDetail(output)
                 output = calibrateWhiteOutput(output)
             }
         } else {
@@ -472,6 +508,25 @@ enum ImageProcessingService {
             return input
         }
         return calibrated.cropped(to: extent)
+    }
+
+    private static func recoverWhiteWeakDetail(_ input: CIImage) -> CIImage {
+        guard let whiteWeakDetailKernel else { return input }
+        let source = translatedToOrigin(input)
+        let extent = source.extent
+        let longest = max(extent.width, extent.height)
+        let radius = 1.20 * max(1.0, min(1.50, longest / 2400.0))
+        let blurred = source
+            .clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: extent)
+        guard let recovered = whiteWeakDetailKernel.apply(
+            extent: extent,
+            arguments: [source, blurred]
+        ) else {
+            return source
+        }
+        return recovered.cropped(to: extent)
     }
 
     private static func normalizeWarmDocument(_ input: CIImage) -> CIImage {
