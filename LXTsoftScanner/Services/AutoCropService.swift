@@ -124,7 +124,9 @@ enum AutoCropService {
             let residualTrim = borderTrimFractions(
                 in: edgePreview,
                 safetyInset: 0,
-                limit: 0.0040
+                limit: 0.0040,
+                dirtyEdgeLimit: 0.0360,
+                fallback: 0
             )
             refined = inset(refined, trim: residualTrim).clamped()
         }
@@ -441,7 +443,9 @@ enum AutoCropService {
     private static func borderTrimFractions(
         in image: UIImage,
         safetyInset: CGFloat = borderDetectionSafetyInset,
-        limit: CGFloat = 0.0360
+        limit: CGFloat = 0.0360,
+        dirtyEdgeLimit: CGFloat = 0.0360,
+        fallback: CGFloat = documentCameraMinimumInset
     ) -> BorderTrim {
         let maxDimension: CGFloat = 520
         let longest = max(image.size.width, image.size.height)
@@ -535,15 +539,19 @@ enum AutoCropService {
             let step: CGFloat = 0.0025
             let edgeScore = paperFraction(side: side, fraction: 0)
             if edgeScore >= 0.90 { return safetyInset }
+            // A visibly dark or colored outer band is background, not paper
+            // content, so allow a deeper trim on that side only. Clean paper
+            // edges keep the tight cap to preserve handwriting near the border.
+            let effectiveLimit = edgeScore < 0.50 ? max(limit, dirtyEdgeLimit) : limit
 
             var fraction: CGFloat = step
-            while fraction <= limit {
+            while fraction <= effectiveLimit {
                 if paperFraction(side: side, fraction: fraction) >= 0.90 {
                     return fraction + borderDetectionSafetyInset
                 }
                 fraction += step
             }
-            return documentCameraMinimumInset
+            return fallback
         }
 
         // paperFraction uses top-left image coordinates: side 0 scans from the
