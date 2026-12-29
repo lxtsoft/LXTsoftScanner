@@ -338,6 +338,16 @@ final class SmartHDTests: XCTestCase {
         let corrected = AutoCropService.correctedImage(source, quad: quad)
         let output = ImageProcessingService.render(filter: .smartHD, original: corrected, maxDimension: 1600)
         let edge = edgeWorstColorMetrics(output)
+        let sourceEdge = edgeWorstColorMetrics(source)
+        let correctedEdge = edgeWorstColorMetrics(corrected)
+        print(String(format: "REAL_EDGE quad=%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f source=%.3f/%.3f corrected=%.3f/%.3f output=%.3f/%.3f sizes=%.0fx%.0f,%.0fx%.0f,%.0fx%.0f",
+            quad.topLeft.x, quad.topLeft.y, quad.topRight.x, quad.topRight.y,
+            quad.bottomLeft.x, quad.bottomLeft.y, quad.bottomRight.x, quad.bottomRight.y,
+            sourceEdge.luma, sourceEdge.chroma, correctedEdge.luma, correctedEdge.chroma,
+            edge.luma, edge.chroma,
+            source.size.width, source.size.height,
+            corrected.size.width, corrected.size.height,
+            output.size.width, output.size.height))
         print(String(format: "Real capture worst edge luma=%.3f chroma=%.3f", edge.luma, edge.chroma))
         XCTAssertGreaterThan(edge.luma, 0.72, "Dark camera fringe remains on the real capture")
         XCTAssertLessThan(edge.chroma, 0.14, "Colored camera fringe remains on the real capture")
