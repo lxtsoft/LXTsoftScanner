@@ -67,13 +67,20 @@ enum ImageProcessingService {
             vec3 source = clamp(sourcePixel.rgb, 0.0, 1.0);
             vec3 paper = max(paperPixel.rgb, vec3(0.14, 0.14, 0.14));
 
-            // Local division equalizes light falloff. A restrained shoulder then
-            // keeps the restored paper below clipping while preserving darker
-            // handwriting, pencil and fine print.
+            // Local division removes the paper colour cast, but the reference
+            // warm export deliberately retains the page's broad illumination
+            // falloff. Fully flattening the paper pushed every shadowed area to
+            // the same cream level and removed the reference's mid-tone density.
+            // Keep a measured amount of the absolute paper level as a slow
+            // shading factor; local paper samples are unaffected by nearby text.
             vec3 ratio = clamp(source / paper, vec3(0.0), vec3(1.08));
-            vec3 color = pow(ratio, vec3(0.96)) * vec3(0.918, 0.906, 0.862);
-            vec3 shoulder = vec3(0.90) + (color - vec3(0.90)) * 0.55;
-            color = mix(color, shoulder, step(vec3(0.90), color));
+            float paperLevel = dot(paper, vec3(0.2126, 0.7152, 0.0722));
+            float lit = smoothstep(0.60, 0.90, paperLevel);
+            float pageShade = mix(0.82, 1.0, lit);
+            vec3 color = pow(ratio, vec3(0.96)) * vec3(0.900, 0.889, 0.846);
+            color *= pageShade;
+            vec3 shoulder = vec3(0.88) + (color - vec3(0.88)) * 0.55;
+            color = mix(color, shoulder, step(vec3(0.88), color));
 
             // Recover a little colour separation without inventing a yellow cast
             // in neutral black strokes.
