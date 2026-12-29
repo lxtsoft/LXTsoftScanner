@@ -533,8 +533,9 @@ final class DocumentStore: ObservableObject {
         let normalized = ImageProcessingService.normalized(image)
         var page = ScanPage(id: id, imageFileName: fileName, filter: filter)
 
-        if source == .photoImport {
-            page.cropQuad = AutoCropService.detectQuad(in: normalized) ?? .full
+        if source != .rendered {
+            let purpose: AutoCropPurpose = source == .documentCamera ? .documentCamera : .importedPhoto
+            page.cropQuad = AutoCropService.autoCropQuad(in: normalized, purpose: purpose) ?? .full
 
             // Detect text orientation only after perspective correction. Half-turn
             // guesses are deliberately disabled because handwriting can make

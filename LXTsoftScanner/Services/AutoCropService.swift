@@ -2,32 +2,108 @@ import Foundation
 import UIKit
 import Vision
 
+enum AutoCropPurpose {
+    case importedPhoto
+    case documentCamera
+}
+
 enum AutoCropService {
+    private static let documentCameraMinimumInset: CGFloat = 0.0065
+
+    private struct BorderTrim {
+        var top: CGFloat = 0
+        var left: CGFloat = 0
+        var bottom: CGFloat = 0
+        var right: CGFloat = 0
+
+        var maximum: CGFloat { max(max(top, left), max(bottom, right)) }
+    }
+
     static func detectQuad(in image: UIImage) -> CropQuad? {
         guard let cgImage = image.cgImage else { return nil }
         let request = VNDetectRectanglesRequest()
-        request.maximumObservations = 5
-        request.minimumConfidence = 0.55
-        request.minimumSize = 0.15
-        request.quadratureTolerance = 30
-        request.minimumAspectRatio = 0.15
+        request.maximumObservations = 16
+        request.minimumConfidence = 0.35
+        request.minimumSize = 0.12
+        request.quadratureTolerance = 35
+        request.minimumAspectRatio = 0.12
 
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up)
         do {
             try handler.perform([request])
-            guard let observation = request.results?.max(by: { $0.confidence < $1.confidence }) else {
-                return nil
+            let candidates = (request.results ?? []).compactMap { observation -> (CropQuad, Double)? in
+                // Vision uses bottom-left origin; the editor model uses top-left origin.
+                let quad = CropQuad(
+                    topLeft: CGPoint(x: observation.topLeft.x, y: 1 - observation.topLeft.y),
+                    topRight: CGPoint(x: observation.topRight.x, y: 1 - observation.topRight.y),
+                    bottomLeft: CGPoint(x: observation.bottomLeft.x, y: 1 - observation.bottomLeft.y),
+                    bottomRight: CGPoint(x: observation.bottomRight.x, y: 1 - observation.bottomRight.y)
+                ).clamped()
+                let area = normalizedArea(of: quad)
+                guard area >= 0.08 else { return nil }
+                let center = quadCenter(quad)
+                let centerOffset = hypot(center.x - 0.5, center.y - 0.5)
+                // The old implementation selected the highest-confidence rectangle
+                // even when it was a small table or text box. Favor the outer page:
+                // confidence still matters, but a candidate covering more of the
+                // frame is substantially more likely to be the document boundary.
+                let areaScore = min(area / 0.72, 1.0)
+                let score = Double(observation.confidence) * 0.62
+                    + areaScore * 0.38
+                    - Double(centerOffset) * 0.12
+                return (quad, score)
             }
-            // Vision uses bottom-left origin; the editor model uses top-left origin.
-            return CropQuad(
-                topLeft: CGPoint(x: observation.topLeft.x, y: 1 - observation.topLeft.y),
-                topRight: CGPoint(x: observation.topRight.x, y: 1 - observation.topRight.y),
-                bottomLeft: CGPoint(x: observation.bottomLeft.x, y: 1 - observation.bottomLeft.y),
-                bottomRight: CGPoint(x: observation.bottomRight.x, y: 1 - observation.bottomRight.y)
-            ).clamped()
+            return candidates.max(by: { $0.1 < $1.1 })?.0
         } catch {
             return nil
         }
+    }
+
+    static func autoCropQuad(in image: UIImage, purpose: AutoCropPurpose) -> CropQuad? {
+        guard let detected = detectQuad(in: image) else {
+            return purpose == .documentCamera ? minimumInsetQuad() : nil
+        }
+        let detectedArea = normalizedArea(of: detected)
+
+        if purpose == .documentCamera {
+            // VNDocumentCamera normally supplies a rectified page. Only trust a
+            // detected boundary when it covers most of that result; this prevents
+            // an internal table or paragraph box being mistaken for the paper.
+            // When Vision cannot see the frame-filling page, still inset the
+            // capture because the camera can leave a one-to-several-pixel colour
+            // fringe along all four borders.
+            guard detectedArea >= 0.78 else {
+                return minimumInsetQuad()
+            }
+        } else {
+            guard detectedArea >= 0.10 else { return nil }
+        }
+
+        let previewPage = ScanPage(
+            imageFileName: "border-analysis",
+            filter: .original,
+            cropQuad: detected
+        )
+        let preview = ImageProcessingService.render(
+            page: previewPage,
+            original: image,
+            maxDimension: 900,
+            includeAnnotations: false
+        )
+        var trim = borderTrimFractions(in: preview)
+        if purpose == .documentCamera {
+            // Perspective correction samples up to the detected boundary. Even a
+            // clean-looking VNDocumentCamera result can retain chromatic fringes
+            // after Smart HD sharpening, so always step inside by a small margin.
+            trim.top = max(trim.top, documentCameraMinimumInset)
+            trim.left = max(trim.left, documentCameraMinimumInset)
+            trim.bottom = max(trim.bottom, documentCameraMinimumInset)
+            trim.right = max(trim.right, documentCameraMinimumInset)
+        }
+
+        let refined = inset(detected, trim: trim).clamped()
+        guard normalizedArea(of: refined) >= 0.07 else { return nil }
+        return refined
     }
 
     static func recommendedRotation(for image: UIImage, allowsHalfTurn: Bool = true) -> Int {
@@ -126,6 +202,162 @@ enum AutoCropService {
         let left = cgImage.cropping(to: leftRect).map { UIImage(cgImage: $0, scale: 1, orientation: .up) } ?? image
         let right = cgImage.cropping(to: rightRect).map { UIImage(cgImage: $0, scale: 1, orientation: .up) } ?? image
         return [left, right]
+    }
+
+    private static func borderTrimFractions(in image: UIImage) -> BorderTrim {
+        let maxDimension: CGFloat = 520
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxDimension ? maxDimension / longest : 1
+        let size = CGSize(
+            width: max(1, floor(image.size.width * scale)),
+            height: max(1, floor(image.size.height * scale))
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let sampleImage = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgImage = sampleImage.cgImage else { return BorderTrim() }
+
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 8, height > 8 else { return BorderTrim() }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { return BorderTrim() }
+
+        func paperFraction(side: Int, fraction: CGFloat) -> CGFloat {
+            let sampleCount = 121
+            let band = max(1, Int(CGFloat(min(width, height)) * 0.0025))
+            var paperSamples = 0
+            var totalSamples = 0
+
+            for sample in 0..<sampleCount {
+                let along = 0.16 + 0.68 * CGFloat(sample) / CGFloat(sampleCount - 1)
+                for offset in 0..<band {
+                    let x: Int
+                    let y: Int
+                    switch side {
+                    case 0:
+                        x = Int(along * CGFloat(width - 1))
+                        y = min(height - 1, Int(fraction * CGFloat(height)) + offset)
+                    case 1:
+                        x = max(0, width - 1 - Int(fraction * CGFloat(width)) - offset)
+                        y = Int(along * CGFloat(height - 1))
+                    case 2:
+                        x = Int(along * CGFloat(width - 1))
+                        y = max(0, height - 1 - Int(fraction * CGFloat(height)) - offset)
+                    default:
+                        x = min(width - 1, Int(fraction * CGFloat(width)) + offset)
+                        y = Int(along * CGFloat(height - 1))
+                    }
+                    let index = (y * width + x) * 4
+                    let red = CGFloat(pixels[index]) / 255
+                    let green = CGFloat(pixels[index + 1]) / 255
+                    let blue = CGFloat(pixels[index + 2]) / 255
+                    let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                    let chroma = max(red, max(green, blue)) - min(red, min(green, blue))
+                    if luma >= 0.58 && chroma <= 0.20 {
+                        paperSamples += 1
+                    }
+                    totalSamples += 1
+                }
+            }
+            return totalSamples > 0 ? CGFloat(paperSamples) / CGFloat(totalSamples) : 0
+        }
+
+        func trimForSide(_ side: Int) -> CGFloat {
+            let step: CGFloat = 0.0025
+            let limit: CGFloat = 0.0425
+            let edgeScore = paperFraction(side: side, fraction: 0)
+            if edgeScore >= 0.82 { return 0 }
+
+            var fraction: CGFloat = step
+            while fraction <= limit {
+                if paperFraction(side: side, fraction: fraction) >= 0.86 {
+                    return fraction
+                }
+                fraction += step
+            }
+            return 0
+        }
+
+        return BorderTrim(
+            top: trimForSide(2),
+            right: trimForSide(1),
+            bottom: trimForSide(0),
+            left: trimForSide(3)
+        )
+    }
+
+    private static func minimumInsetQuad() -> CropQuad {
+        let inset = documentCameraMinimumInset
+        return CropQuad(
+            topLeft: CGPoint(x: inset, y: inset),
+            topRight: CGPoint(x: 1 - inset, y: inset),
+            bottomLeft: CGPoint(x: inset, y: 1 - inset),
+            bottomRight: CGPoint(x: 1 - inset, y: 1 - inset)
+        )
+    }
+
+    private static func inset(_ quad: CropQuad, trim: BorderTrim) -> CropQuad {
+        func mix(_ a: CGPoint, _ b: CGPoint, _ amount: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * amount, y: a.y + (b.y - a.y) * amount)
+        }
+
+        var topLeft = quad.topLeft
+        var topRight = quad.topRight
+        var bottomLeft = quad.bottomLeft
+        var bottomRight = quad.bottomRight
+
+        topLeft = mix(topLeft, quad.bottomLeft, trim.top)
+        topRight = mix(topRight, quad.bottomRight, trim.top)
+        bottomLeft = mix(bottomLeft, quad.topLeft, trim.bottom)
+        bottomRight = mix(bottomRight, quad.topRight, trim.bottom)
+        topLeft = mix(topLeft, topRight, trim.left)
+        bottomLeft = mix(bottomLeft, bottomRight, trim.left)
+        topRight = mix(topRight, topLeft, trim.right)
+        bottomRight = mix(bottomRight, bottomLeft, trim.right)
+
+        return CropQuad(
+            topLeft: topLeft,
+            topRight: topRight,
+            bottomLeft: bottomLeft,
+            bottomRight: bottomRight
+        )
+    }
+
+    private static func normalizedArea(of quad: CropQuad) -> CGFloat {
+        let points = [quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft]
+        var area: CGFloat = 0
+        for index in points.indices {
+            let current = points[index]
+            let next = points[(index + 1) % points.count]
+            area += current.x * next.y - next.x * current.y
+        }
+        return abs(area) / 2
+    }
+
+    private static func quadCenter(_ quad: CropQuad) -> CGPoint {
+        CGPoint(
+            x: (quad.topLeft.x + quad.topRight.x + quad.bottomLeft.x + quad.bottomRight.x) / 4,
+            y: (quad.topLeft.y + quad.topRight.y + quad.bottomLeft.y + quad.bottomRight.y) / 4
+        )
     }
 }
 

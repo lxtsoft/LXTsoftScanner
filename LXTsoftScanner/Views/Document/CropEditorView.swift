@@ -41,6 +41,7 @@ struct CropEditorView: View {
                     }
                     .frame(width: fitted.width, height: fitted.height)
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    .coordinateSpace(name: "cropCanvas")
                 }
                 .padding(26)
             }
@@ -86,7 +87,7 @@ struct CropEditorView: View {
             .shadow(color: .black.opacity(0.24), radius: 5)
             .position(location)
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("cropCanvas"))
                     .onChanged { value in
                         let normalized = CGPoint(
                             x: value.location.x / max(size.width, 1),

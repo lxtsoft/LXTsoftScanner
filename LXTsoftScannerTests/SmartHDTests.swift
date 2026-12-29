@@ -247,6 +247,88 @@ final class SmartHDTests: XCTestCase {
         }
     }
 
+    func testCameraAutoCropRemovesResidualColoredEdges() throws {
+        let size = CGSize(width: 1000, height: 1400)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let source = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            UIColor(red: 0.015, green: 0.30, blue: 0.34, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+
+            UIColor(red: 0.03, green: 0.55, blue: 0.61, alpha: 1).setStroke()
+            context.setLineWidth(14)
+            for index in 0..<8 {
+                let y = CGFloat(index) * 190 + 40
+                context.move(to: CGPoint(x: 0, y: y))
+                context.addLine(to: CGPoint(x: size.width, y: y + 95))
+                context.strokePath()
+            }
+
+            UIColor.black.withAlphaComponent(0.28).setFill()
+            context.fill(CGRect(x: 66, y: 86, width: 890, height: 1244))
+            UIColor(red: 0.985, green: 0.98, blue: 0.955, alpha: 1).setFill()
+            context.fill(CGRect(x: 48, y: 68, width: 904, height: 1264))
+
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 16
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 34, weight: .regular),
+                .foregroundColor: UIColor(white: 0.08, alpha: 1),
+                .paragraphStyle: paragraph
+            ]
+            let text = String(repeating: "LXTsoft 高清扫描边界测试\n简体中文 English OCR\n", count: 18) as NSString
+            text.draw(
+                in: CGRect(x: 128, y: 150, width: 735, height: 1070),
+                withAttributes: attributes
+            )
+        }
+
+        let quad = try XCTUnwrap(
+            AutoCropService.autoCropQuad(in: source, purpose: .documentCamera),
+            "Camera pages with a residual background band must be cropped again"
+        )
+        let corrected = AutoCropService.correctedImage(source, quad: quad)
+        let output = ImageProcessingService.render(filter: .smartHD, original: corrected, maxDimension: 4032)
+        let edge = edgeColorMetrics(output)
+        print(String(format: "Camera crop edge luma=%.3f chroma=%.3f aspect=%.3f", edge.luma, edge.chroma, output.size.width / output.size.height))
+
+        XCTAssertGreaterThan(edge.luma, 0.72, "Colored/dark background was left along the output edges")
+        XCTAssertLessThan(edge.chroma, 0.16, "Colored fringe was left along the output edges")
+        XCTAssertLessThan(abs(output.size.width / output.size.height - 904.0 / 1264.0), 0.055)
+        attach(output, name: "camera-crop-colored-border.jpg")
+    }
+
+    func testDocumentCameraFallbackStillInsetsFrameFillingCapture() throws {
+        let size = CGSize(width: 900, height: 1200)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let source = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            UIColor(red: 0.02, green: 0.48, blue: 0.56, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.992, green: 0.99, blue: 0.975, alpha: 1).setFill()
+            context.fill(CGRect(x: 10, y: 10, width: size.width - 20, height: size.height - 20))
+        }
+
+        let quad = try XCTUnwrap(
+            AutoCropService.autoCropQuad(in: source, purpose: .documentCamera),
+            "A frame-filling camera page must still receive edge cleanup"
+        )
+        XCTAssertGreaterThanOrEqual(quad.topLeft.x, 0.0059)
+        XCTAssertGreaterThanOrEqual(quad.topLeft.y, 0.0059)
+        XCTAssertLessThanOrEqual(quad.bottomRight.x, 0.9941)
+        XCTAssertLessThanOrEqual(quad.bottomRight.y, 0.9941)
+
+        let output = AutoCropService.correctedImage(source, quad: quad)
+        let edge = edgeColorMetrics(output)
+        XCTAssertGreaterThan(edge.luma, 0.82)
+        XCTAssertLessThan(edge.chroma, 0.12)
+        attach(output, name: "camera-crop-fallback.jpg")
+    }
+
     func testWatermarkRemovalReconstructsBrushedBand() throws {
         let size = CGSize(width: 220, height: 150)
         let format = UIGraphicsImageRendererFormat.default()
@@ -282,6 +364,62 @@ final class SmartHDTests: XCTestCase {
         XCTAssertGreaterThan(metrics.mean, 225, "The brushed red watermark band should be replaced by surrounding paper colour")
         XCTAssertLessThan(metrics.darkRatio, 0.02, "The synthetic watermark must be substantially reduced")
         attach(output, name: "watermark-removal-synthetic.jpg")
+    }
+
+    private func edgeColorMetrics(_ image: UIImage) -> (luma: CGFloat, chroma: CGFloat) {
+        let maxDimension: CGFloat = 420
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxDimension ? maxDimension / longest : 1
+        let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let sample = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgImage = sample.cgImage else { return (0, 1) }
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+
+        let band = max(1, Int(CGFloat(min(width, height)) * 0.008))
+        var lumaTotal: CGFloat = 0
+        var chromaTotal: CGFloat = 0
+        var count = 0
+        for sampleIndex in 0..<121 {
+            let along = 0.16 + 0.68 * CGFloat(sampleIndex) / 120.0
+            for offset in 0..<band {
+                let positions = [
+                    (Int(along * CGFloat(width - 1)), min(height - 1, offset)),
+                    (Int(along * CGFloat(width - 1)), max(0, height - 1 - offset)),
+                    (min(width - 1, offset), Int(along * CGFloat(height - 1))),
+                    (max(0, width - 1 - offset), Int(along * CGFloat(height - 1)))
+                ]
+                for (x, y) in positions {
+                    let index = (y * width + x) * 4
+                    let red = CGFloat(pixels[index]) / 255
+                    let green = CGFloat(pixels[index + 1]) / 255
+                    let blue = CGFloat(pixels[index + 2]) / 255
+                    lumaTotal += 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                    chromaTotal += max(red, max(green, blue)) - min(red, min(green, blue))
+                    count += 1
+                }
+            }
+        }
+        guard count > 0 else { return (0, 1) }
+        return (lumaTotal / CGFloat(count), chromaTotal / CGFloat(count))
     }
 
     private func loadImage(named name: String, subdirectory: String) throws -> UIImage {
