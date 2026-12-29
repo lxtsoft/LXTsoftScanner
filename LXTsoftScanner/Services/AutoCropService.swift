@@ -60,29 +60,29 @@ enum AutoCropService {
     }
 
     static func autoCropQuad(in image: UIImage, purpose: AutoCropPurpose) -> CropQuad? {
-        guard let detected = detectQuad(in: image) else {
-            return purpose == .documentCamera ? minimumInsetQuad() : nil
-        }
-        let detectedArea = normalizedArea(of: detected)
+        let detected = detectQuad(in: image)
+        let detectedArea = detected.map { normalizedArea(of: $0) } ?? 0
+        let workingQuad: CropQuad
 
         if purpose == .documentCamera {
-            // VNDocumentCamera normally supplies a rectified page. Only trust a
-            // detected boundary when it covers most of that result; this prevents
-            // an internal table or paragraph box being mistaken for the paper.
-            // When Vision cannot see the frame-filling page, still inset the
-            // capture because the camera can leave a one-to-several-pixel colour
-            // fringe along all four borders.
-            guard detectedArea >= 0.78 else {
-                return minimumInsetQuad()
+            // VNDocumentCamera normally supplies a rectified page. Trust a
+            // detected boundary only when it covers most of the frame; otherwise
+            // analyse the full capture so residual camera borders are still
+            // measured and removed instead of being preserved as page content.
+            if let detected, detectedArea >= 0.78 {
+                workingQuad = detected
+            } else {
+                workingQuad = .full
             }
         } else {
-            guard detectedArea >= 0.10 else { return nil }
+            guard let detected, detectedArea >= 0.10 else { return nil }
+            workingQuad = detected
         }
 
         let previewPage = ScanPage(
             imageFileName: "border-analysis",
             filter: .original,
-            cropQuad: detected
+            cropQuad: workingQuad
         )
         let preview = ImageProcessingService.render(
             page: previewPage,
@@ -101,7 +101,7 @@ enum AutoCropService {
             trim.right = max(trim.right, documentCameraMinimumInset)
         }
 
-        let refined = inset(detected, trim: trim).clamped()
+        let refined = inset(workingQuad, trim: trim).clamped()
         guard normalizedArea(of: refined) >= 0.07 else { return nil }
         return refined
     }
@@ -283,7 +283,7 @@ enum AutoCropService {
 
         func trimForSide(_ side: Int) -> CGFloat {
             let step: CGFloat = 0.0025
-            let limit: CGFloat = 0.0425
+            let limit: CGFloat = 0.0600
             let edgeScore = paperFraction(side: side, fraction: 0)
             if edgeScore >= 0.82 { return 0 }
 
@@ -299,9 +299,9 @@ enum AutoCropService {
 
         return BorderTrim(
             top: trimForSide(2),
-            right: trimForSide(1),
+            left: trimForSide(3),
             bottom: trimForSide(0),
-            left: trimForSide(3)
+            right: trimForSide(1)
         )
     }
 
