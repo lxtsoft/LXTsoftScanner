@@ -6,6 +6,22 @@
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
     <string>LXTsoft全能扫描</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>可导入的图像与 PDF</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.image</string>
+                <string>com.adobe.pdf</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -36,8 +52,6 @@
     <string>用于导入照片进行扫描、OCR 和 PDF 制作。不会上传照片。</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>用于把生成的长图或证件页保存到照片库。</string>
-    <key>NSFaceIDUsageDescription</key>
-    <string>用于解锁本机保存的扫描文档。</string>
     <key>UIRequiresFullScreen</key>
     <true/>
     <key>UISupportedInterfaceOrientations</key>

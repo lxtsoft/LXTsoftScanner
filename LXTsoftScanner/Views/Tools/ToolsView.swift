@@ -20,6 +20,17 @@ struct ToolsView: View {
                         }
 
                         NavigationLink {
+                            RemoveWatermarkView()
+                        } label: {
+                            ToolCard(
+                                icon: "eraser.fill",
+                                title: "去水印",
+                                subtitle: "涂抹清除 · 本地填充",
+                                color: .teal
+                            )
+                        }
+
+                        NavigationLink {
                             ImageDocumentToolView()
                         } label: {
                             ToolCard(
@@ -49,17 +60,6 @@ struct ToolsView: View {
                                 title: "证件复印",
                                 subtitle: "正反面 · A4 合成",
                                 color: .green
-                            )
-                        }
-
-                        NavigationLink {
-                            BarcodeReaderView()
-                        } label: {
-                            ToolCard(
-                                icon: "qrcode.viewfinder",
-                                title: "扫码识别",
-                                subtitle: "二维码 · 条形码",
-                                color: .purple
                             )
                         }
 

@@ -247,6 +247,43 @@ final class SmartHDTests: XCTestCase {
         }
     }
 
+    func testWatermarkRemovalReconstructsBrushedBand() throws {
+        let size = CGSize(width: 220, height: 150)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let source = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            UIColor(red: 0.94, green: 0.95, blue: 0.92, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: 24),
+                .foregroundColor: UIColor(red: 0.74, green: 0.12, blue: 0.10, alpha: 1)
+            ]
+            let text = "WATERMARK" as NSString
+            let textSize = text.size(withAttributes: attributes)
+            text.draw(
+                at: CGPoint(x: (size.width - textSize.width) / 2, y: (size.height - textSize.height) / 2),
+                withAttributes: attributes
+            )
+        }
+        let output = try WatermarkRemovalService.remove(
+            from: source,
+            strokes: [
+                WatermarkRemovalStroke(
+                    points: [CGPoint(x: 0.10, y: 0.50), CGPoint(x: 0.90, y: 0.50)],
+                    widthFraction: 0.30
+                )
+            ]
+        )
+
+        let metrics = try ImageMetrics(image: output)
+        print("Watermark removal metrics: mean=\(metrics.mean) dark=\(metrics.darkRatio)")
+        XCTAssertGreaterThan(metrics.mean, 225, "The brushed red watermark band should be replaced by surrounding paper colour")
+        XCTAssertLessThan(metrics.darkRatio, 0.02, "The synthetic watermark must be substantially reduced")
+        attach(output, name: "watermark-removal-synthetic.jpg")
+    }
+
     private func loadImage(named name: String, subdirectory: String) throws -> UIImage {
         let url = try fixtureURL(name, subdirectory: subdirectory)
         guard let image = UIImage(data: try Data(contentsOf: url)) else {

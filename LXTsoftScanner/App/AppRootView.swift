@@ -1,21 +1,14 @@
 import SwiftUI
 
 struct AppRootView: View {
-    @EnvironmentObject private var lockService: AppLockService
-
     var body: some View {
-        Group {
-            if lockService.isEnabled && !lockService.isUnlocked {
-                LockView()
-            } else {
-                MainTabView()
-            }
-        }
-        .tint(.scanAccent)
+        MainTabView()
+            .tint(.scanAccent)
     }
 }
 
 struct MainTabView: View {
+    @EnvironmentObject private var importRouter: ImportRouter
     @State private var selectedTab = 0
 
     var body: some View {
@@ -43,6 +36,9 @@ struct MainTabView: View {
                 Label("设置", systemImage: "gearshape")
             }
             .tag(2)
+        }
+        .onChange(of: importRouter.pendingURL) { url in
+            if url != nil { selectedTab = 0 }
         }
     }
 }

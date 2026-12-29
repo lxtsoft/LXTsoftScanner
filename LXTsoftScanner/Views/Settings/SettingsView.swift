@@ -2,11 +2,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var store: DocumentStore
-    @EnvironmentObject private var lockService: AppLockService
     @AppStorage(AppPreferenceKey.defaultFilter) private var defaultFilterRaw = ScanFilter.smartHD.rawValue
     @AppStorage(AppPreferenceKey.defaultPaper) private var defaultPaperRaw = PDFPaperSize.a4.rawValue
     @AppStorage(AppPreferenceKey.imageQuality) private var imageQuality = 0.90
-    @State private var showPINSetup = false
     @State private var showPrivacy = false
     @State private var errorMessage: String?
 
@@ -54,23 +52,6 @@ struct SettingsView: View {
                 }
 
                 Section("隐私与安全") {
-                    Toggle("App 锁", isOn: Binding(
-                        get: { lockService.isEnabled },
-                        set: { enabled in
-                            if enabled {
-                                showPINSetup = true
-                            } else {
-                                lockService.disable()
-                            }
-                        }
-                    ))
-                    if lockService.isEnabled {
-                        Button("修改数字密码") { showPINSetup = true }
-                        if lockService.biometryAvailable {
-                            Label("已可使用\(lockService.biometryTitle)解锁", systemImage: "faceid")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
                     Button("隐私说明") { showPrivacy = true }
                 }
 
@@ -116,10 +97,6 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showPINSetup) {
-            PINSetupView()
-                .environmentObject(lockService)
-        }
         .sheet(isPresented: $showPrivacy) {
             PrivacyView()
         }
@@ -130,59 +107,6 @@ struct SettingsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(version) (\(build))"
-    }
-}
-
-struct PINSetupView: View {
-    @EnvironmentObject private var lockService: AppLockService
-    @Environment(\.dismiss) private var dismiss
-    @State private var pin = ""
-    @State private var confirmation = ""
-    @State private var errorMessage: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("设置 4–8 位数字密码") {
-                    SecureField("新密码", text: $pin)
-                        .keyboardType(.numberPad)
-                        .textContentType(.newPassword)
-                    SecureField("再次输入", text: $confirmation)
-                        .keyboardType(.numberPad)
-                        .textContentType(.newPassword)
-                }
-                Section {
-                    Text("密码仅以哈希形式保存在本机。忘记密码后无法通过服务器找回；建议同时启用系统生物识别。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage).foregroundStyle(.red)
-                    }
-                }
-            }
-            .navigationTitle("App 锁")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("启用") {
-                        guard pin == confirmation else {
-                            errorMessage = "两次输入的密码不一致。"
-                            return
-                        }
-                        guard lockService.setPIN(pin) else {
-                            errorMessage = "请输入 4–8 位数字密码。"
-                            return
-                        }
-                        dismiss()
-                    }
-                }
-            }
-        }
     }
 }
 

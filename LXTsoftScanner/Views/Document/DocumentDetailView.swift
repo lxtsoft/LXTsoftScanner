@@ -10,7 +10,6 @@ private struct SharePayload: Identifiable {
 
 struct DocumentDetailView: View {
     @EnvironmentObject private var store: DocumentStore
-    @EnvironmentObject private var lockService: AppLockService
     @Environment(\.dismiss) private var dismiss
     let documentID: UUID
 
@@ -36,11 +35,7 @@ struct DocumentDetailView: View {
     var body: some View {
         Group {
             if let document {
-                if document.isLocked && !lockService.isDocumentUnlocked(document.id) {
-                    DocumentLockGateView(document: document)
-                } else {
-                    content(document)
-                }
+                content(document)
             } else {
                 EmptyStateView(
                     icon: "doc.badge.ellipsis",
@@ -52,7 +47,7 @@ struct DocumentDetailView: View {
         .navigationTitle(document?.title ?? "文档")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let document, !document.isLocked || lockService.isDocumentUnlocked(document.id) {
+            if document != nil {
                 toolbarContent
             }
         }
@@ -337,11 +332,6 @@ struct DocumentDetailView: View {
                     Label(document?.isFavorite == true ? "取消收藏" : "收藏", systemImage: document?.isFavorite == true ? "star.slash" : "star")
                 }
                 Button {
-                    toggleDocumentLock()
-                } label: {
-                    Label(document?.isLocked == true ? "解除文档锁" : "添加文档锁", systemImage: document?.isLocked == true ? "lock.open" : "lock")
-                }
-                Button {
                     showWatermark = true
                 } label: { Label("水印", systemImage: "textformat.abc.dottedunderline") }
 
@@ -365,18 +355,6 @@ struct DocumentDetailView: View {
         }
     }
 
-
-    private func toggleDocumentLock() {
-        guard let document else { return }
-        if !document.isLocked && !lockService.isEnabled {
-            errorMessage = "请先在“设置”中启用 App 锁并设置密码，再为文档单独加锁。"
-            return
-        }
-        store.toggleLock(documentID: document.id)
-        if document.isLocked {
-            lockService.lockDocument(document.id)
-        }
-    }
 
     private func importPhotos() {
         guard !importedItems.isEmpty else { return }

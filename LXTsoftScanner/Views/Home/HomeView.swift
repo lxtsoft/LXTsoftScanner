@@ -9,7 +9,7 @@ private struct HomeCameraRequest: Identifiable {
 
 struct HomeView: View {
     @EnvironmentObject private var store: DocumentStore
-    @EnvironmentObject private var lockService: AppLockService
+    @EnvironmentObject private var importRouter: ImportRouter
     @State private var searchText = ""
     @State private var sort: DocumentSort = .updated
     @State private var showFavoritesOnly = false
@@ -153,6 +153,12 @@ struct HomeView: View {
                 cameraRequest = nil
             }
             .ignoresSafeArea()
+        }
+        .onAppear {
+            receiveExternalFileIfNeeded()
+        }
+        .onChange(of: importRouter.pendingURL) { _ in
+            receiveExternalFileIfNeeded()
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -386,11 +392,6 @@ struct HomeView: View {
         } label: {
             Label(document.isFavorite ? "取消收藏" : "收藏", systemImage: document.isFavorite ? "star.slash" : "star")
         }
-        Button {
-            toggleLock(for: document)
-        } label: {
-            Label(document.isLocked ? "解除文档锁" : "添加文档锁", systemImage: document.isLocked ? "lock.open" : "lock")
-        }
         Menu {
             ForEach(store.folders, id: \.self) { folder in
                 Button {
@@ -409,17 +410,6 @@ struct HomeView: View {
         }
     }
 
-
-    private func toggleLock(for document: ScanDocument) {
-        if !document.isLocked && !lockService.isEnabled {
-            errorMessage = "请先在“设置”中启用 App 锁并设置密码，再为文档单独加锁。"
-            return
-        }
-        store.toggleLock(documentID: document.id)
-        if document.isLocked {
-            lockService.lockDocument(document.id)
-        }
-    }
 
     private var scanButton: some View {
         Button {
@@ -477,6 +467,12 @@ struct HomeView: View {
                 isImporting = false
             }
         }
+    }
+
+    private func receiveExternalFileIfNeeded() {
+        guard let url = importRouter.pendingURL else { return }
+        importRouter.consume()
+        handleFileImport(.success([url]))
     }
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
@@ -552,16 +548,6 @@ struct DocumentGridCard: View {
                     Image(systemName: "doc")
                         .font(.system(size: 40, weight: .light))
                         .foregroundStyle(Color.scanMuted)
-                }
-
-                if document.isLocked {
-                    Image(systemName: "lock.fill")
-                        .font(.caption)
-                        .foregroundStyle(.white)
-                        .padding(7)
-                        .background(Color.scanInk.opacity(0.82))
-                        .clipShape(Circle())
-                        .padding(9)
                 }
             }
             .aspectRatio(0.76, contentMode: .fit)
