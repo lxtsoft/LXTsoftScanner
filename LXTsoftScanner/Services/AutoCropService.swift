@@ -454,7 +454,10 @@ enum AutoCropService {
 
         func trimForSide(_ side: Int) -> CGFloat {
             let step: CGFloat = 0.0025
-            let limit: CGFloat = 0.0800
+            // A wide trim limit can eat printed lines or handwriting near the
+            // page edge. Camera fringes are confined to the first few pixels,
+            // so cap the adaptive trim and rely on the fixed safety inset.
+            let limit: CGFloat = 0.0360
             let edgeScore = paperFraction(side: side, fraction: 0)
             if edgeScore >= 0.90 { return safetyInset }
 

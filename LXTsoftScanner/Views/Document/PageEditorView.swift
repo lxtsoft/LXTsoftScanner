@@ -45,9 +45,11 @@ struct PageEditorView: View {
                             incrementRotation()
                         } label: { Label("向右旋转", systemImage: "rotate.right") }
                         Button {
-                            page.flipVertical.toggle()
-                            commitAndRefresh()
+                            flipVertically()
                         } label: { Label("上下翻转", systemImage: "arrow.up.arrow.down") }
+                        Button {
+                            mirrorHorizontally()
+                        } label: { Label("左右镜像", systemImage: "arrow.left.and.right") }
                         Button {
                             showCrop = true
                         } label: { Label("手动裁角", systemImage: "crop") }
@@ -150,14 +152,15 @@ struct PageEditorView: View {
                 .padding(.horizontal, 16)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 editorButton(icon: "crop.rotate", title: "裁角") { showCrop = true }
                 editorButton(icon: "rotate.right", title: "旋转") { incrementRotation() }
+                editorButton(icon: "arrow.left.and.right", title: "镜像") { mirrorHorizontally() }
                 editorButton(icon: "pencil.tip", title: "批注") { showAnnotation = true }
                 editorButton(icon: "text.viewfinder", title: "OCR") { showOCR = true }
                 editorButton(icon: "square.and.arrow.up", title: "导出") { exportPage() }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 6)
         }
         .padding(.top, 14)
         .padding(.bottom, 22)
@@ -185,6 +188,21 @@ struct PageEditorView: View {
 
     private func incrementRotation() {
         page.rotationQuarterTurns = (page.rotationQuarterTurns + 1) % 4
+        commitAndRefresh()
+    }
+
+    // Render order is flipVertical then rotate(r). Left-multiplying V or H
+    // in display space transforms (r, f) as derived below so manual fixes
+    // stay exact at any current rotation.
+    private func flipVertically() {
+        page.rotationQuarterTurns = (4 - page.rotationQuarterTurns) % 4
+        page.flipVertical.toggle()
+        commitAndRefresh()
+    }
+
+    private func mirrorHorizontally() {
+        page.rotationQuarterTurns = (2 - page.rotationQuarterTurns + 4) % 4
+        page.flipVertical.toggle()
         commitAndRefresh()
     }
 

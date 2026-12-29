@@ -130,7 +130,7 @@ enum ImageProcessingService {
                 - min(color.r, min(color.g, color.b));
             float colorMask = smoothstep(0.04, 0.29, chroma)
                 * (1.0 - smoothstep(0.74, 0.94, luma));
-            color = vec3(luma) + (color - vec3(luma)) * (1.0 + 2.8 * colorMask);
+            color = vec3(luma) + (color - vec3(luma)) * (1.0 + 1.1 * colorMask);
 
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
         }
@@ -163,11 +163,11 @@ enum ImageProcessingService {
             float colorMask = smoothstep(0.025, 0.18, sourceLuma)
                 * (1.0 - smoothstep(0.70, 0.92, sourceLuma));
             color = vec3(calibratedLuma)
-                + (color - vec3(sourceLuma)) * (1.0 + 6.0 * colorMask);
+                + (color - vec3(sourceLuma)) * (1.0 + 0.9 * colorMask);
 
-            // Recover the deep, neutral-secondary colour of red pen strokes.
-            // Requiring green and blue to be close together keeps warm table
-            // rules and paper stains out of this selective correction.
+            // Keep red pen strokes legible without amplifying them into
+            // neon magenta: a mild selective correction preserves ink hue
+            // while matching the reference App's low-chroma white output.
             float redDominance = color.r - max(color.g, color.b);
             float neutralSecondary = 1.0
                 - smoothstep(0.010, 0.090, abs(color.g - color.b));
@@ -176,9 +176,9 @@ enum ImageProcessingService {
                 * neutralSecondary
                 * smoothstep(0.080, 0.300, colorLuma)
                 * (1.0 - smoothstep(0.94, 0.995, max(color.r, max(color.g, color.b))));
-            color.r = clamp(color.r + 0.305 * redInkMask, 0.0, 1.0);
-            color.g = clamp(color.g - 0.18 * redInkMask, 0.0, 1.0);
-            color.b = clamp(color.b - 0.18 * redInkMask, 0.0, 1.0);
+            color.r = clamp(color.r + 0.09 * redInkMask, 0.0, 1.0);
+            color.g = clamp(color.g - 0.055 * redInkMask, 0.0, 1.0);
+            color.b = clamp(color.b - 0.055 * redInkMask, 0.0, 1.0);
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
         }
         """)
