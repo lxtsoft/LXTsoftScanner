@@ -480,7 +480,7 @@ enum AutoCropService {
     private static func borderTrimFractions(
         in image: UIImage,
         safetyInset: CGFloat = borderDetectionSafetyInset,
-        limit: CGFloat = 0.0360,
+        limit: CGFloat = 0.0240,
         dirtyEdgeLimit: CGFloat = 0.0360,
         fallback: CGFloat = documentCameraMinimumInset
     ) -> BorderTrim {
@@ -565,7 +565,10 @@ enum AutoCropService {
                 chromas.sort()
                 let lowLuma = lumas[max(0, Int(CGFloat(lumas.count) * 0.10))]
                 let highChroma = chromas[min(chromas.count - 1, Int(CGFloat(chromas.count) * 0.90))]
-                if lowLuma >= 0.74 && highChroma <= 0.115 {
+                // Warm paper and soft edge shading are still paper, not a dark
+                // border. Require a clearly dark or strongly coloured outer band
+                // before spending the deeper dirty-edge trim budget.
+                if lowLuma >= 0.70 && highChroma <= 0.135 {
                     cleanBands += 1
                 }
             }

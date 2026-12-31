@@ -133,18 +133,17 @@ struct HomeView: View {
             DocumentMergePickerView()
                 .environmentObject(store)
         }
-        .sheet(isPresented: $showPhotoPicker) {
-            PhotosPicker(
-                selection: $importedItems,
-                maxSelectionCount: 30,
-                matching: .images,
-                photoLibrary: .shared()
-            ) {
-                Text("选择照片")
-            }
-            .onChange(of: importedItems) { _ in
-                importedItemsChanged()
-            }
+        // Present the system photo picker directly. Wrapping PhotosPicker in a
+        // custom .sheet creates two stacked system sheets on iOS 17/18, which
+        // can swallow the selection or leave the picker unresponsive.
+        .photosPicker(
+            isPresented: $showPhotoPicker,
+            selection: $importedItems,
+            matching: .images,
+            photoLibrary: .shared()
+        )
+        .onChange(of: importedItems) { _ in
+            importedItemsChanged()
         }
         .fullScreenCover(item: $cameraRequest) { request in
             DocumentCameraView { images in
@@ -162,7 +161,9 @@ struct HomeView: View {
         }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: [.pdf, .image],
+            allowedContentTypes: [
+                .pdf, .jpeg, .png, .heic, .heif, .tiff, .gif, .bmp, .image
+            ],
             allowsMultipleSelection: true
         ) { result in
             handleFileImport(result)
@@ -490,7 +491,8 @@ struct HomeView: View {
                         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                         if url.pathExtension.lowercased() == "pdf" {
                             images.append(contentsOf: try PDFService.pdfPageImages(from: url))
-                        } else if let image = UIImage(contentsOfFile: url.path) {
+                        } else if let data = try? Data(contentsOf: url),
+                                  let image = UIImage(data: data) ?? UIImage(contentsOfFile: url.path) {
                             images.append(image)
                         }
                     }
