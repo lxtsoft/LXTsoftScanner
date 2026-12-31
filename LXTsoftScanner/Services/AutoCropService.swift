@@ -46,6 +46,16 @@ enum AutoCropService {
                     bottomLeft: CGPoint(x: observation.bottomLeft.x, y: 1 - observation.bottomLeft.y),
                     bottomRight: CGPoint(x: observation.bottomRight.x, y: 1 - observation.bottomRight.y)
                 ).clamped()
+                // Vision occasionally returns a whole-frame rectangle whose
+                // corners are flipped vertically. In top-left image coordinates
+                // the top corners must sit above the bottom corners and the left
+                // corners must precede the right corners; otherwise perspective
+                // correction would mirror the page instead of cropping it.
+                let verticalOrder = quad.topLeft.y + 0.02 < quad.bottomLeft.y
+                    && quad.topRight.y + 0.02 < quad.bottomRight.y
+                let horizontalOrder = quad.topLeft.x + 0.02 < quad.topRight.x
+                    && quad.bottomLeft.x + 0.02 < quad.bottomRight.x
+                guard verticalOrder, horizontalOrder else { return nil }
                 let area = normalizedArea(of: quad)
                 guard area >= 0.08 else { return nil }
                 let center = quadCenter(quad)
@@ -78,6 +88,33 @@ enum AutoCropService {
             guard let detected = detectQuad(in: image),
                   normalizedArea(of: detected) >= 0.10 else { return nil }
             workingQuad = detected
+            // A low-confidence Vision rectangle can cover the whole frame,
+            // including a dark table or coloured desk around the sheet. Probe
+            // its four edges before committing: if a wide dirty border survives
+            // a generous trim, locate the bright paper region directly instead.
+            let probePage = ScanPage(
+                imageFileName: "quad-probe",
+                filter: .original,
+                cropQuad: workingQuad
+            )
+            let probe = ImageProcessingService.render(
+                page: probePage,
+                original: image,
+                maxDimension: 520,
+                includeAnnotations: false
+            )
+            let probeTrim = borderTrimFractions(
+                in: probe,
+                safetyInset: 0,
+                limit: 0.055,
+                dirtyEdgeLimit: 0.055,
+                fallback: 0
+            )
+            if probeTrim.maximum >= 0.042,
+               let paperQuad = paperQuadFromBrightness(in: image),
+               normalizedArea(of: paperQuad) >= 0.10 {
+                workingQuad = paperQuad
+            }
         }
 
         let previewPage = ScanPage(
@@ -562,6 +599,135 @@ enum AutoCropService {
             bottom: trimForSide(2),
             right: trimForSide(1)
         )
+    }
+
+    /// Fallback document locator for photos where Vision locks onto the desk or
+    /// the whole frame. Otsu thresholding on a 520 px luminance thumbnail plus
+    /// the longest bright row/column runs recovers the sheet rectangle without
+    /// relying on a low-confidence rectangle observation.
+    private static func paperQuadFromBrightness(in image: UIImage) -> CropQuad? {
+        let maxDimension: CGFloat = 520
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxDimension ? maxDimension / longest : 1
+        let size = CGSize(
+            width: max(1, floor(image.size.width * scale)),
+            height: max(1, floor(image.size.height * scale))
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let sample = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgImage = sample.cgImage else { return nil }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 16, height > 16 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { return nil }
+
+        var luma = [Double](repeating: 0, count: width * height)
+        var histogram = [Int](repeating: 0, count: 64)
+        for index in 0..<(width * height) {
+            let offset = index * 4
+            let red = Double(pixels[offset]) / 255
+            let green = Double(pixels[offset + 1]) / 255
+            let blue = Double(pixels[offset + 2]) / 255
+            let value = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            luma[index] = value
+            let bin = min(63, max(0, Int(value * 64)))
+            histogram[bin] += 1
+        }
+
+        let total = width * height
+        var countLow = 0
+        var countHigh = total
+        var sumLow = 0.0
+        var sumHigh = histogram.enumerated().reduce(0.0) {
+            $0 + Double($1.offset) * Double($1.element)
+        }
+        var bestBetween = -1.0
+        var otsu = 0.52
+        for bin in 0..<63 {
+            countLow += histogram[bin]
+            countHigh -= histogram[bin]
+            sumLow += Double(bin) * Double(histogram[bin])
+            sumHigh -= Double(bin) * Double(histogram[bin])
+            guard countLow > 0, countHigh > 0 else { continue }
+            let meanLow = sumLow / Double(countLow)
+            let meanHigh = sumHigh / Double(countHigh)
+            let between = Double(countLow * countHigh) * (meanLow - meanHigh) * (meanLow - meanHigh)
+            if between > bestBetween {
+                bestBetween = between
+                otsu = (Double(bin) + 0.5) / 64.0
+            }
+        }
+        let threshold = min(max(otsu, 0.52), 0.78)
+
+        func longestRun(_ values: [Double], minimum: Double) -> (Int, Int)? {
+            var best: (Int, Int)? = nil
+            var start = -1
+            for index in 0...values.count {
+                let on = index < values.count && values[index] >= minimum
+                if on && start < 0 {
+                    start = index
+                } else if !on && start >= 0 {
+                    let end = index - 1
+                    let currentSpan = end - start
+                    let bestSpan = best.map { $0.1 - $0.0 } ?? -1
+                    if currentSpan > bestSpan {
+                        best = (start, end)
+                    }
+                    start = -1
+                }
+            }
+            return best
+        }
+
+        var rowFractions = [Double](repeating: 0, count: height)
+        var colFractions = [Double](repeating: 0, count: width)
+        for y in 0..<height {
+            var count = 0
+            for x in 0..<width {
+                if luma[y * width + x] >= threshold {
+                    count += 1
+                    colFractions[x] += 1
+                }
+            }
+            rowFractions[y] = Double(count) / Double(width)
+        }
+        for x in 0..<width {
+            colFractions[x] /= Double(height)
+        }
+        guard let rows = longestRun(rowFractions, minimum: 0.45),
+              let cols = longestRun(colFractions, minimum: 0.45),
+              rows.1 - rows.0 >= height / 4,
+              cols.1 - cols.0 >= width / 4 else { return nil }
+        let left = Double(cols.0) / Double(width)
+        let right = Double(cols.1 + 1) / Double(width)
+        let top = Double(rows.0) / Double(height)
+        let bottom = Double(rows.1 + 1) / Double(height)
+        return CropQuad(
+            topLeft: CGPoint(x: CGFloat(left), y: CGFloat(top)),
+            topRight: CGPoint(x: CGFloat(right), y: CGFloat(top)),
+            bottomLeft: CGPoint(x: CGFloat(left), y: CGFloat(bottom)),
+            bottomRight: CGPoint(x: CGFloat(right), y: CGFloat(bottom))
+        ).clamped()
     }
 
     private static func minimumInsetQuad() -> CropQuad {

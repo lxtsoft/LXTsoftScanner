@@ -130,7 +130,13 @@ enum ImageProcessingService {
                 - min(color.r, min(color.g, color.b));
             float colorMask = smoothstep(0.04, 0.29, chroma)
                 * (1.0 - smoothstep(0.74, 0.94, luma));
-            color = vec3(luma) + (color - vec3(luma)) * (1.0 + 1.6 * colorMask);
+            // Bright paper keeps a cream tint but must not drift into a strong
+            // yellow cast or leave chroma on the outer frame. Dark pen strokes
+            // fall outside paperMask, so their ink colour stays fully saturated.
+            float paperMask = smoothstep(0.72, 0.88, luma);
+            color = vec3(luma) + (color - vec3(luma))
+                * (1.0 + 1.6 * colorMask)
+                * (1.0 - 0.30 * paperMask);
 
             return vec4(clamp(color, vec3(0.0), vec3(1.0)), pixel.a);
         }
@@ -305,13 +311,24 @@ enum ImageProcessingService {
         guard let cg = image.cgImage else { return image }
         let width = cg.width
         let height = cg.height
-        let margin = 8
-        guard width > margin * 4, height > margin * 4,
+        let margin = whitePaper ? 8 : 12
+        // Warm-paper exports cannot be filled with pure white. A reconstruction
+        // seam or a narrow dark background strip near the border would otherwise
+        // be stretched across the outer frame, so sample a slightly deeper clean
+        // paper band for the outer frame while keeping the inner image intact.
+        let cleanInset = whitePaper ? margin : margin + 6
+        guard width > cleanInset * 4, height > cleanInset * 4,
               let inner = cg.cropping(to: CGRect(
                   x: margin,
                   y: margin,
                   width: width - 2 * margin,
                   height: height - 2 * margin
+              )),
+              let clean = cg.cropping(to: CGRect(
+                  x: cleanInset,
+                  y: cleanInset,
+                  width: width - 2 * cleanInset,
+                  height: height - 2 * cleanInset
               )) else { return image }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -322,7 +339,7 @@ enum ImageProcessingService {
                 UIColor.white.setFill()
                 ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
             } else {
-                ctx.draw(inner, in: CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.draw(clean, in: CGRect(x: 0, y: 0, width: width, height: height))
             }
             ctx.draw(inner, in: CGRect(
                 x: margin,
